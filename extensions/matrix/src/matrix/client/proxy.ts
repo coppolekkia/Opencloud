@@ -4,21 +4,42 @@ import { getMatrixLogService } from "../sdk-runtime.js";
 let proxyConfigured = false;
 
 /**
- * Sanitize a proxy URL for logging by removing embedded credentials.
+ * Strip control characters from a string to prevent log injection (CWE-117).
+ */
+function stripControlChars(value: string): string {
+  // Remove ASCII control chars (0x00-0x1F) and DEL (0x7F)
+  return value.replace(/[\x00-\x1f\x7f]/g, "");
+}
+
+/**
+ * Sanitize a proxy URL for logging by removing embedded credentials
+ * and stripping control characters to prevent log injection.
  * e.g., "http://user:pass@proxy:8080" -> "http://***@proxy:8080"
  */
 function sanitizeProxyUrlForLogging(proxyUrl: string): string {
+  let sanitized: string;
   try {
     const url = new URL(proxyUrl);
     if (url.username || url.password) {
       url.username = "***";
       url.password = "";
     }
-    return url.toString();
+    sanitized = url.toString();
   } catch {
     // If URL parsing fails, mask anything that looks like credentials
-    return proxyUrl.replace(/\/\/[^@]+@/, "//***@");
+    sanitized = proxyUrl.replace(/\/\/[^@]+@/, "//***@");
   }
+  return stripControlChars(sanitized);
+}
+
+/**
+ * Sanitize an error message for logging to avoid credential leakage.
+ */
+function sanitizeErrorForLogging(err: unknown, safeProxyUrl: string): string {
+  const errMsg = err instanceof Error ? err.message : String(err);
+  // Remove any embedded credentials from the error message
+  const sanitized = errMsg.replace(/\/\/[^@\s]+@/g, "//***@");
+  return stripControlChars(sanitized);
 }
 
 /**
@@ -60,11 +81,16 @@ export function configureMatrixProxy(env: NodeJS.ProcessEnv = process.env): bool
     const LogService = getMatrixLogService();
     // Sanitize URL to avoid logging credentials
     const safeUrl = sanitizeProxyUrlForLogging(proxyUrl);
-    LogService.info("MatrixProxy", `Configured global proxy: ${safeUrl}`);
+    // Note: setGlobalDispatcher affects ALL fetch() calls in this Node.js process,
+    // not just Matrix requests. This is intentional for simplicity but may route
+    // other HTTP traffic through the proxy if MATRIX_PROXY/HTTPS_PROXY is set.
+    LogService.info("MatrixProxy", `Configured global proxy (affects all fetch calls): ${safeUrl}`);
     return true;
   } catch (err) {
     const LogService = getMatrixLogService();
-    LogService.warn("MatrixProxy", `Failed to configure proxy: ${err}`);
+    const safeUrl = sanitizeProxyUrlForLogging(proxyUrl);
+    const safeErr = sanitizeErrorForLogging(err, safeUrl);
+    LogService.warn("MatrixProxy", `Failed to configure proxy (${safeUrl}): ${safeErr}`);
     return false;
   }
 }
