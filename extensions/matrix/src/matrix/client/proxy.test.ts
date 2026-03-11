@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { resolveMatrixProxyUrl } from "./proxy.js";
+import { resolveMatrixProxyUrl, _internal } from "./proxy.js";
+
+const { sanitizeProxyUrlForLogging, maskUserInfo } = _internal;
 
 describe("Matrix proxy support", () => {
   describe("resolveMatrixProxyUrl", () => {
@@ -70,6 +72,64 @@ describe("Matrix proxy support", () => {
       process.env.ALL_PROXY = "  ";
 
       expect(resolveMatrixProxyUrl(process.env)).toBeUndefined();
+    });
+  });
+
+  describe("maskUserInfo", () => {
+    it("masks credentials after // (standard URL)", () => {
+      expect(maskUserInfo("http://user:pass@proxy:8080")).toBe("http://***@proxy:8080");
+    });
+
+    it("masks credentials at start of string (no scheme)", () => {
+      expect(maskUserInfo("user:pass@proxy:8080")).toBe("***@proxy:8080");
+    });
+
+    it("masks user-only auth (no password)", () => {
+      expect(maskUserInfo("user@proxy:8080")).toBe("***@proxy:8080");
+    });
+
+    it("preserves strings without credentials", () => {
+      expect(maskUserInfo("http://proxy:8080")).toBe("http://proxy:8080");
+    });
+
+    it("masks multiple credential occurrences", () => {
+      expect(maskUserInfo("user@host //admin:secret@other")).toBe("***@host //***@other");
+    });
+  });
+
+  describe("sanitizeProxyUrlForLogging", () => {
+    it("masks credentials in valid URLs using URL parser", () => {
+      expect(sanitizeProxyUrlForLogging("http://user:pass@proxy:8080")).toBe(
+        "http://***@proxy:8080/",
+      );
+    });
+
+    it("masks credentials in URLs without password", () => {
+      expect(sanitizeProxyUrlForLogging("http://user@proxy:8080")).toBe("http://***@proxy:8080/");
+    });
+
+    it("handles URLs without credentials", () => {
+      expect(sanitizeProxyUrlForLogging("http://proxy:8080")).toBe("http://proxy:8080/");
+    });
+
+    it("masks credentials when URL parsing fails (no scheme)", () => {
+      // This is the security fix: bare user:pass@host should be masked
+      expect(sanitizeProxyUrlForLogging("user:pass@proxy:8080")).toBe("***@proxy:8080");
+    });
+
+    it("masks user-only auth when URL parsing fails", () => {
+      expect(sanitizeProxyUrlForLogging("admin@proxy:8080")).toBe("***@proxy:8080");
+    });
+
+    it("strips control characters", () => {
+      expect(sanitizeProxyUrlForLogging("http://proxy:8080\x00\x1f")).toBe("http://proxy:8080/");
+    });
+
+    it("handles complex userinfo with special characters", () => {
+      // URL parser handles encoded chars
+      expect(sanitizeProxyUrlForLogging("http://user%40domain:p%40ss@proxy:8080")).toBe(
+        "http://***@proxy:8080/",
+      );
     });
   });
 });

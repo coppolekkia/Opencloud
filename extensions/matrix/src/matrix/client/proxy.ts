@@ -12,22 +12,50 @@ function stripControlChars(value: string): string {
 }
 
 /**
+ * Mask userinfo (user:pass@) anywhere in a string.
+ * Handles both URL-style (after //) and bare forms (at string start).
+ */
+function maskUserInfo(input: string): string {
+  // First, handle URL-style credentials (after //)
+  // Pattern: // followed by non-@/whitespace chars, then @
+  let result = input.replace(/\/\/([^@\s/]+)@/g, "//***@");
+
+  // Then, handle bare credentials at string start (no scheme)
+  // Only if the string doesn't start with a scheme (no :// near start)
+  if (!result.includes("://") && result.includes("@")) {
+    result = result.replace(/^([^@\s]+)@/, "***@");
+  }
+
+  return result;
+}
+
+/** Valid proxy URL schemes */
+const VALID_PROXY_SCHEMES = new Set(["http:", "https:", "socks:", "socks4:", "socks5:"]);
+
+/**
  * Sanitize a proxy URL for logging by removing embedded credentials
  * and stripping control characters to prevent log injection.
  * e.g., "http://user:pass@proxy:8080" -> "http://***@proxy:8080"
+ *       "user:pass@proxy:8080" -> "***@proxy:8080"
  */
 function sanitizeProxyUrlForLogging(proxyUrl: string): string {
   let sanitized: string;
   try {
     const url = new URL(proxyUrl);
-    if (url.username || url.password) {
+    // Only trust URL parser for recognized proxy schemes
+    // Otherwise "user:pass@host" parses as scheme="user:" path="pass@host"
+    if (!VALID_PROXY_SCHEMES.has(url.protocol)) {
+      sanitized = maskUserInfo(proxyUrl);
+    } else if (url.username || url.password) {
       url.username = "***";
       url.password = "";
+      sanitized = url.toString();
+    } else {
+      sanitized = url.toString();
     }
-    sanitized = url.toString();
   } catch {
-    // If URL parsing fails, mask anything that looks like credentials
-    sanitized = proxyUrl.replace(/\/\/[^@]+@/, "//***@");
+    // If URL parsing fails, mask credentials globally
+    sanitized = maskUserInfo(proxyUrl);
   }
   return stripControlChars(sanitized);
 }
@@ -35,10 +63,10 @@ function sanitizeProxyUrlForLogging(proxyUrl: string): string {
 /**
  * Sanitize an error message for logging to avoid credential leakage.
  */
-function sanitizeErrorForLogging(err: unknown, safeProxyUrl: string): string {
+function sanitizeErrorForLogging(err: unknown, _safeProxyUrl: string): string {
   const errMsg = err instanceof Error ? err.message : String(err);
   // Remove any embedded credentials from the error message
-  const sanitized = errMsg.replace(/\/\/[^@\s]+@/g, "//***@");
+  const sanitized = maskUserInfo(errMsg);
   return stripControlChars(sanitized);
 }
 
@@ -109,3 +137,12 @@ export function isMatrixProxyConfigured(): boolean {
 export function resetProxyStateForTesting(): void {
   proxyConfigured = false;
 }
+
+/**
+ * Exported for testing purposes only.
+ * @internal
+ */
+export const _internal = {
+  sanitizeProxyUrlForLogging,
+  maskUserInfo,
+};
