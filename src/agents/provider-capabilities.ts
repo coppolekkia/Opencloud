@@ -33,12 +33,10 @@ const PROVIDER_CAPABILITIES: Record<string, Partial<ProviderCapabilities>> = {
   "amazon-bedrock": {
     providerFamily: "anthropic",
   },
-  // kimi-coding uses anthropic-messages API but requires OpenAI-style tool payloads
-  // (tools[].function + string-mode tool_choice) for proper tool call support.
+  // kimi-coding natively supports Anthropic tool framing (input_schema);
+  // converting to OpenAI format causes XML text fallback instead of tool_use blocks.
   "kimi-coding": {
     preserveAnthropicThinkingSignatures: false,
-    anthropicToolSchemaMode: "openai-functions",
-    anthropicToolChoiceMode: "openai-string-modes",
   },
   mistral: {
     transcriptToolCallIdMode: "strict9",
