@@ -2,13 +2,15 @@ import type { ChannelId } from "../channels/plugins/types.js";
 import type { GatewayDaemonRuntime } from "./daemon-runtime.js";
 
 export type OnboardMode = "local" | "remote";
-export type BuiltInAuthChoice =
+export type AuthChoice =
   // Legacy alias for `setup-token` (kept for backwards CLI compatibility).
   | "oauth"
   | "setup-token"
   | "claude-cli"
   | "token"
   | "chutes"
+  | "vllm"
+  | "ollama"
   | "openai-codex"
   | "openai-api-key"
   | "openrouter-api-key"
@@ -51,12 +53,12 @@ export type BuiltInAuthChoice =
   | "modelstudio-api-key"
   | "custom-api-key"
   | "skip";
-export type AuthChoice = BuiltInAuthChoice | (string & {});
-
-export type BuiltInAuthChoiceGroupId =
+export type AuthChoiceGroupId =
   | "openai"
   | "anthropic"
   | "chutes"
+  | "vllm"
+  | "ollama"
   | "google"
   | "copilot"
   | "openrouter"
@@ -81,7 +83,6 @@ export type BuiltInAuthChoiceGroupId =
   | "volcengine"
   | "byteplus"
   | "custom";
-export type AuthChoiceGroupId = BuiltInAuthChoiceGroupId | (string & {});
 export type GatewayAuthChoice = "token" | "password";
 export type ResetScope = "config" | "config+creds+sessions" | "full";
 export type GatewayBind = "loopback" | "lan" | "auto" | "custom" | "tailnet";

@@ -1,5 +1,6 @@
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { loadConfig } from "../config/config.js";
+import type { AccessPolicyConfig } from "../config/types.tools.js";
 import { buildExecApprovalUnavailableReplyPayload } from "../infra/exec-approval-reply.js";
 import {
   hasConfiguredExecApprovalDmRoute,
@@ -64,6 +65,7 @@ export type ProcessGatewayAllowlistParams = {
   maxOutput: number;
   pendingMaxOutput: number;
   trustedSafeBinDirs?: ReadonlySet<string>;
+  permissions?: AccessPolicyConfig;
 };
 
 export type ProcessGatewayAllowlistResult = {
@@ -100,6 +102,7 @@ export async function processGatewayAllowlist(
       command: params.command,
       segments: allowlistEval.segments,
       platform: process.platform,
+      env: params.env,
     });
     if (!enforced.ok || !enforced.command) {
       throw new Error(`exec denied: allowlist execution plan unavailable (${enforced.reason})`);
@@ -285,6 +288,7 @@ export async function processGatewayAllowlist(
           scopeKey: params.scopeKey,
           sessionKey: params.notifySessionKey,
           timeoutSec: effectiveTimeout,
+          permissions: params.permissions,
         });
       } catch {
         await sendExecApprovalFollowup({
@@ -369,6 +373,10 @@ export async function processGatewayAllowlist(
     };
   }
 
+  // Allowlist and path-level sandboxing (seatbelt/bwrap) are orthogonal controls:
+  // allowlist governs which binaries may run; seatbelt governs which paths they touch.
+  // Both must be enforced independently — having seatbelt active does not exempt a
+  // command from passing allowlist analysis.
   if (hostSecurity === "allowlist" && (!analysisOk || !allowlistSatisfied)) {
     throw new Error("exec denied: allowlist miss");
   }

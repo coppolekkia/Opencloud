@@ -2,7 +2,6 @@ import os from "node:os";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/device-pair";
 import {
   approveDevicePairing,
-  issueDeviceBootstrapToken,
   listDevicePairing,
   resolveGatewayBindUrl,
   runPluginCommandWithTimeout,
@@ -32,7 +31,8 @@ type DevicePairPluginConfig = {
 
 type SetupPayload = {
   url: string;
-  bootstrapToken: string;
+  token?: string;
+  password?: string;
 };
 
 type ResolveUrlResult = {
@@ -41,8 +41,10 @@ type ResolveUrlResult = {
   error?: string;
 };
 
-type ResolveAuthLabelResult = {
-  label?: "token" | "password";
+type ResolveAuthResult = {
+  token?: string;
+  password?: string;
+  label?: string;
   error?: string;
 };
 
@@ -185,7 +187,7 @@ async function resolveTailnetHost(): Promise<string | null> {
   );
 }
 
-function resolveAuthLabel(cfg: OpenClawPluginApi["config"]): ResolveAuthLabelResult {
+function resolveAuth(cfg: OpenClawPluginApi["config"]): ResolveAuthResult {
   const mode = cfg.gateway?.auth?.mode;
   const token =
     pickFirstDefined([
@@ -201,13 +203,13 @@ function resolveAuthLabel(cfg: OpenClawPluginApi["config"]): ResolveAuthLabelRes
     ]) ?? undefined;
 
   if (mode === "token" || mode === "password") {
-    return resolveRequiredAuthLabel(mode, { token, password });
+    return resolveRequiredAuth(mode, { token, password });
   }
   if (token) {
-    return { label: "token" };
+    return { token, label: "token" };
   }
   if (password) {
-    return { label: "password" };
+    return { password, label: "password" };
   }
   return { error: "Gateway auth is not configured (no token or password)." };
 }
@@ -225,17 +227,17 @@ function pickFirstDefined(candidates: Array<unknown>): string | null {
   return null;
 }
 
-function resolveRequiredAuthLabel(
+function resolveRequiredAuth(
   mode: "token" | "password",
   values: { token?: string; password?: string },
-): ResolveAuthLabelResult {
+): ResolveAuthResult {
   if (mode === "token") {
     return values.token
-      ? { label: "token" }
+      ? { token: values.token, label: "token" }
       : { error: "Gateway auth is set to token, but no token is configured." };
   }
   return values.password
-    ? { label: "password" }
+    ? { password: values.password, label: "password" }
     : { error: "Gateway auth is set to password, but no password is configured." };
 }
 
@@ -391,9 +393,9 @@ export default function register(api: OpenClawPluginApi) {
         return { text: `✅ Paired ${label}${platformLabel}.` };
       }
 
-      const authLabelResult = resolveAuthLabel(api.config);
-      if (authLabelResult.error) {
-        return { text: `Error: ${authLabelResult.error}` };
+      const auth = resolveAuth(api.config);
+      if (auth.error) {
+        return { text: `Error: ${auth.error}` };
       }
 
       const urlResult = await resolveGatewayUrl(api);
@@ -403,13 +405,14 @@ export default function register(api: OpenClawPluginApi) {
 
       const payload: SetupPayload = {
         url: urlResult.url,
-        bootstrapToken: (await issueDeviceBootstrapToken()).token,
+        token: auth.token,
+        password: auth.password,
       };
 
       if (action === "qr") {
         const setupCode = encodeSetupCode(payload);
         const qrAscii = await renderQrAscii(setupCode);
-        const authLabel = authLabelResult.label ?? "auth";
+        const authLabel = auth.label ?? "auth";
 
         const channel = ctx.channel;
         const target = ctx.senderId?.trim() || ctx.from?.trim() || ctx.to?.trim() || "";
@@ -500,7 +503,7 @@ export default function register(api: OpenClawPluginApi) {
 
       const channel = ctx.channel;
       const target = ctx.senderId?.trim() || ctx.from?.trim() || ctx.to?.trim() || "";
-      const authLabel = authLabelResult.label ?? "auth";
+      const authLabel = auth.label ?? "auth";
 
       if (channel === "telegram" && target) {
         try {

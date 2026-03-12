@@ -8,14 +8,14 @@ import {
 } from "../config/types.secrets.js";
 import { assertExplicitGatewayAuthModeWhenBothConfigured } from "../gateway/auth-mode-policy.js";
 import { resolveRequiredConfiguredSecretRefInputString } from "../gateway/resolve-configured-secret-input-string.js";
-import { issueDeviceBootstrapToken } from "../infra/device-bootstrap.js";
 import { resolveGatewayBindUrl } from "../shared/gateway-bind-url.js";
 import { isCarrierGradeNatIpv4Address, isRfc1918Ipv4Address } from "../shared/net/ip.js";
 import { resolveTailnetHostWithRunner } from "../shared/tailscale-status.js";
 
 export type PairingSetupPayload = {
   url: string;
-  bootstrapToken: string;
+  token?: string;
+  password?: string;
 };
 
 export type PairingSetupCommandResult = {
@@ -34,7 +34,6 @@ export type ResolvePairingSetupOptions = {
   publicUrl?: string;
   preferRemoteUrl?: boolean;
   forceSecure?: boolean;
-  pairingBaseDir?: string;
   runCommandWithTimeout?: PairingSetupCommandRunner;
   networkInterfaces?: () => ReturnType<typeof os.networkInterfaces>;
 };
@@ -57,7 +56,9 @@ type ResolveUrlResult = {
   error?: string;
 };
 
-type ResolveAuthLabelResult = {
+type ResolveAuthResult = {
+  token?: string;
+  password?: string;
   label?: "token" | "password";
   error?: string;
 };
@@ -163,10 +164,7 @@ function resolveGatewayPasswordFromEnv(env: NodeJS.ProcessEnv): string | undefin
   );
 }
 
-function resolvePairingSetupAuthLabel(
-  cfg: OpenClawConfig,
-  env: NodeJS.ProcessEnv,
-): ResolveAuthLabelResult {
+function resolveAuth(cfg: OpenClawConfig, env: NodeJS.ProcessEnv): ResolveAuthResult {
   const mode = cfg.gateway?.auth?.mode;
   const defaults = cfg.secrets?.defaults;
   const tokenRef = resolveSecretInputRef({
@@ -189,19 +187,19 @@ function resolvePairingSetupAuthLabel(
     if (!password) {
       return { error: "Gateway auth is set to password, but no password is configured." };
     }
-    return { label: "password" };
+    return { password, label: "password" };
   }
   if (mode === "token") {
     if (!token) {
       return { error: "Gateway auth is set to token, but no token is configured." };
     }
-    return { label: "token" };
+    return { token, label: "token" };
   }
   if (token) {
-    return { label: "token" };
+    return { token, label: "token" };
   }
   if (password) {
-    return { label: "password" };
+    return { password, label: "password" };
   }
   return { error: "Gateway auth is not configured (no token or password)." };
 }
@@ -288,14 +286,6 @@ async function resolveGatewayPasswordSecretRef(
   };
 }
 
-async function materializePairingSetupAuthConfig(
-  cfg: OpenClawConfig,
-  env: NodeJS.ProcessEnv,
-): Promise<OpenClawConfig> {
-  const cfgWithToken = await resolveGatewayTokenSecretRef(cfg, env);
-  return await resolveGatewayPasswordSecretRef(cfgWithToken, env);
-}
-
 async function resolveGatewayUrl(
   cfg: OpenClawConfig,
   opts: {
@@ -370,10 +360,11 @@ export async function resolvePairingSetupFromConfig(
 ): Promise<PairingSetupResolution> {
   assertExplicitGatewayAuthModeWhenBothConfigured(cfg);
   const env = options.env ?? process.env;
-  const cfgForAuth = await materializePairingSetupAuthConfig(cfg, env);
-  const authLabel = resolvePairingSetupAuthLabel(cfgForAuth, env);
-  if (authLabel.error) {
-    return { ok: false, error: authLabel.error };
+  const cfgWithToken = await resolveGatewayTokenSecretRef(cfg, env);
+  const cfgForAuth = await resolveGatewayPasswordSecretRef(cfgWithToken, env);
+  const auth = resolveAuth(cfgForAuth, env);
+  if (auth.error) {
+    return { ok: false, error: auth.error };
   }
 
   const urlResult = await resolveGatewayUrl(cfgForAuth, {
@@ -389,7 +380,7 @@ export async function resolvePairingSetupFromConfig(
     return { ok: false, error: urlResult.error ?? "Gateway URL unavailable." };
   }
 
-  if (!authLabel.label) {
+  if (!auth.label) {
     return { ok: false, error: "Gateway auth is not configured (no token or password)." };
   }
 
@@ -397,13 +388,10 @@ export async function resolvePairingSetupFromConfig(
     ok: true,
     payload: {
       url: urlResult.url,
-      bootstrapToken: (
-        await issueDeviceBootstrapToken({
-          baseDir: options.pairingBaseDir,
-        })
-      ).token,
+      token: auth.token,
+      password: auth.password,
     },
-    authLabel: authLabel.label,
+    authLabel: auth.label,
     urlSource: urlResult.source ?? "unknown",
   };
 }

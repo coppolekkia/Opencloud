@@ -1,5 +1,4 @@
 import { ensureAuthProfileStore } from "../agents/auth-profiles.js";
-import { resolveDefaultAgentWorkspaceDir } from "../agents/workspace.js";
 import type { OpenClawConfig, GatewayAuthConfig } from "../config/config.js";
 import { isSecretRef, type SecretInput } from "../config/types.secrets.js";
 import type { RuntimeEnv } from "../runtime.js";
@@ -87,7 +86,6 @@ export async function promptAuthConfig(
       allowKeychainPrompt: false,
     }),
     includeSkip: true,
-    config: cfg,
   });
 
   let next = cfg;
@@ -109,13 +107,7 @@ export async function promptAuthConfig(
       prompter,
       allowKeep: true,
       ignoreAllowlist: true,
-      includeProviderPluginSetups: true,
-      preferredProvider: resolvePreferredProviderForAuthChoice({
-        choice: authChoice,
-        config: next,
-      }),
-      workspaceDir: resolveDefaultAgentWorkspaceDir(),
-      runtime,
+      preferredProvider: resolvePreferredProviderForAuthChoice(authChoice),
     });
     if (modelSelection.config) {
       next = modelSelection.config;

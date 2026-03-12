@@ -69,7 +69,6 @@ export function isNonRecoverableAuthError(error: GatewayErrorInfo | undefined): 
   const code = resolveGatewayErrorDetailCode(error);
   return (
     code === ConnectErrorDetailCodes.AUTH_TOKEN_MISSING ||
-    code === ConnectErrorDetailCodes.AUTH_BOOTSTRAP_TOKEN_INVALID ||
     code === ConnectErrorDetailCodes.AUTH_PASSWORD_MISSING ||
     code === ConnectErrorDetailCodes.AUTH_PASSWORD_MISMATCH ||
     code === ConnectErrorDetailCodes.AUTH_RATE_LIMITED ||
@@ -117,15 +116,6 @@ export type GatewayHelloOk = {
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (err: unknown) => void;
-};
-
-type SelectedConnectAuth = {
-  authToken?: string;
-  authDeviceToken?: string;
-  authPassword?: string;
-  resolvedDeviceToken?: string;
-  storedToken?: string;
-  canFallbackToShared: boolean;
 };
 
 export type GatewayBrowserClientOptions = {
@@ -245,27 +235,40 @@ export class GatewayBrowserClient {
     const scopes = ["operator.admin", "operator.approvals", "operator.pairing"];
     const role = "operator";
     let deviceIdentity: Awaited<ReturnType<typeof loadOrCreateDeviceIdentity>> | null = null;
-    let selectedAuth: SelectedConnectAuth = { canFallbackToShared: false };
+    let canFallbackToShared = false;
+    const explicitGatewayToken = this.opts.token?.trim() || undefined;
+    let authToken = explicitGatewayToken;
+    let deviceToken: string | undefined;
 
     if (isSecureContext) {
       deviceIdentity = await loadOrCreateDeviceIdentity();
-      selectedAuth = this.selectConnectAuth({
-        role,
+      const storedToken = loadDeviceAuthToken({
         deviceId: deviceIdentity.deviceId,
-      });
-      if (this.pendingDeviceTokenRetry && selectedAuth.authDeviceToken) {
+        role,
+      })?.token;
+      const shouldUseDeviceRetryToken =
+        this.pendingDeviceTokenRetry &&
+        !deviceToken &&
+        Boolean(explicitGatewayToken) &&
+        Boolean(storedToken) &&
+        isTrustedRetryEndpoint(this.opts.url);
+      if (shouldUseDeviceRetryToken) {
+        deviceToken = storedToken ?? undefined;
         this.pendingDeviceTokenRetry = false;
+      } else {
+        deviceToken = !(explicitGatewayToken || this.opts.password?.trim())
+          ? (storedToken ?? undefined)
+          : undefined;
       }
+      canFallbackToShared = Boolean(deviceToken && explicitGatewayToken);
     }
-    const explicitGatewayToken = this.opts.token?.trim() || undefined;
-    const authToken = selectedAuth.authToken;
-    const deviceToken = selectedAuth.authDeviceToken ?? selectedAuth.resolvedDeviceToken;
+    authToken = explicitGatewayToken ?? deviceToken;
     const auth =
-      authToken || selectedAuth.authPassword
+      authToken || this.opts.password
         ? {
             token: authToken,
             deviceToken,
-            password: selectedAuth.authPassword,
+            password: this.opts.password,
           }
         : undefined;
 
@@ -348,10 +351,15 @@ export class GatewayBrowserClient {
           connectErrorCode === ConnectErrorDetailCodes.AUTH_TOKEN_MISMATCH;
         const shouldRetryWithDeviceToken =
           !this.deviceTokenRetryBudgetUsed &&
-          !selectedAuth.authDeviceToken &&
+          !deviceToken &&
           Boolean(explicitGatewayToken) &&
           Boolean(deviceIdentity) &&
-          Boolean(selectedAuth.storedToken) &&
+          Boolean(
+            loadDeviceAuthToken({
+              deviceId: deviceIdentity?.deviceId ?? "",
+              role,
+            })?.token,
+          ) &&
           canRetryWithDeviceTokenHint &&
           isTrustedRetryEndpoint(this.opts.url);
         if (shouldRetryWithDeviceToken) {
@@ -368,7 +376,7 @@ export class GatewayBrowserClient {
           this.pendingConnectError = undefined;
         }
         if (
-          selectedAuth.canFallbackToShared &&
+          canFallbackToShared &&
           deviceIdentity &&
           connectErrorCode === ConnectErrorDetailCodes.AUTH_DEVICE_TOKEN_MISMATCH
         ) {
@@ -433,32 +441,6 @@ export class GatewayBrowserClient {
       }
       return;
     }
-  }
-
-  private selectConnectAuth(params: { role: string; deviceId: string }): SelectedConnectAuth {
-    const explicitGatewayToken = this.opts.token?.trim() || undefined;
-    const authPassword = this.opts.password?.trim() || undefined;
-    const storedToken = loadDeviceAuthToken({
-      deviceId: params.deviceId,
-      role: params.role,
-    })?.token;
-    const shouldUseDeviceRetryToken =
-      this.pendingDeviceTokenRetry &&
-      Boolean(explicitGatewayToken) &&
-      Boolean(storedToken) &&
-      isTrustedRetryEndpoint(this.opts.url);
-    const resolvedDeviceToken = !(explicitGatewayToken || authPassword)
-      ? (storedToken ?? undefined)
-      : undefined;
-    const authToken = explicitGatewayToken ?? resolvedDeviceToken;
-    return {
-      authToken,
-      authDeviceToken: shouldUseDeviceRetryToken ? (storedToken ?? undefined) : undefined,
-      authPassword,
-      resolvedDeviceToken,
-      storedToken: storedToken ?? undefined,
-      canFallbackToShared: Boolean(storedToken && explicitGatewayToken),
-    };
   }
 
   request<T = unknown>(method: string, params?: unknown): Promise<T> {

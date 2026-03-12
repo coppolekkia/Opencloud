@@ -772,18 +772,8 @@ fun OnboardingFlow(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     return@Button
                   }
                   gatewayUrl = parsedSetup.url
-                  viewModel.setGatewayBootstrapToken(parsedSetup.bootstrapToken.orEmpty())
-                  val sharedToken = parsedSetup.token.orEmpty().trim()
-                  val password = parsedSetup.password.orEmpty().trim()
-                  if (sharedToken.isNotEmpty()) {
-                    viewModel.setGatewayToken(sharedToken)
-                  } else if (!parsedSetup.bootstrapToken.isNullOrBlank()) {
-                    viewModel.setGatewayToken("")
-                  }
-                  gatewayPassword = password
-                  if (password.isEmpty() && !parsedSetup.bootstrapToken.isNullOrBlank()) {
-                    viewModel.setGatewayPassword("")
-                  }
+                  parsedSetup.token?.let { viewModel.setGatewayToken(it) }
+                  gatewayPassword = parsedSetup.password.orEmpty()
                 } else {
                   val manualUrl = composeGatewayManualUrl(manualHost, manualPort, manualTls)
                   val parsedGateway = manualUrl?.let(::parseGatewayEndpoint)
@@ -792,7 +782,6 @@ fun OnboardingFlow(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                     return@Button
                   }
                   gatewayUrl = parsedGateway.displayUrl
-                  viewModel.setGatewayBootstrapToken("")
                 }
                 step = OnboardingStep.Permissions
               },
@@ -861,13 +850,8 @@ fun OnboardingFlow(viewModel: MainViewModel, modifier: Modifier = Modifier) {
                   viewModel.setManualHost(parsed.host)
                   viewModel.setManualPort(parsed.port)
                   viewModel.setManualTls(parsed.tls)
-                  if (gatewayInputMode == GatewayInputMode.Manual) {
-                    viewModel.setGatewayBootstrapToken("")
-                  }
                   if (token.isNotEmpty()) {
                     viewModel.setGatewayToken(token)
-                  } else {
-                    viewModel.setGatewayToken("")
                   }
                   viewModel.setGatewayPassword(password)
                   viewModel.connectManual()

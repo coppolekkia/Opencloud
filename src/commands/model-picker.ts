@@ -11,19 +11,14 @@ import {
 } from "../agents/model-selection.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { resolveAgentModelPrimaryValue } from "../config/model-input.js";
-import {
-  resolveProviderPluginChoice,
-  resolveProviderModelPickerEntries,
-  runProviderModelSelectedHook,
-} from "../plugins/provider-wizard.js";
-import { resolvePluginProviders } from "../plugins/providers.js";
 import type { WizardPrompter, WizardSelectOption } from "../wizard/prompts.js";
-import { runProviderPluginAuthMethod } from "./auth-choice.apply.plugin-provider.js";
 import { formatTokenK } from "./models/shared.js";
 import { OPENAI_CODEX_DEFAULT_MODEL } from "./openai-codex-model-default.js";
+import { promptAndConfigureVllm } from "./vllm-setup.js";
 
 const KEEP_VALUE = "__keep__";
 const MANUAL_VALUE = "__manual__";
+const VLLM_VALUE = "__vllm__";
 const PROVIDER_FILTER_THRESHOLD = 30;
 
 // Models that are internal routing features and should not be shown in selection lists.
@@ -36,13 +31,10 @@ type PromptDefaultModelParams = {
   prompter: WizardPrompter;
   allowKeep?: boolean;
   includeManual?: boolean;
-  includeProviderPluginSetups?: boolean;
+  includeVllm?: boolean;
   ignoreAllowlist?: boolean;
   preferredProvider?: string;
   agentDir?: string;
-  workspaceDir?: string;
-  env?: NodeJS.ProcessEnv;
-  runtime?: import("../runtime.js").RuntimeEnv;
   message?: string;
 };
 
@@ -188,7 +180,7 @@ export async function promptDefaultModel(
   const cfg = params.config;
   const allowKeep = params.allowKeep ?? true;
   const includeManual = params.includeManual ?? true;
-  const includeProviderPluginSetups = params.includeProviderPluginSetups ?? false;
+  const includeVllm = params.includeVllm ?? false;
   const ignoreAllowlist = params.ignoreAllowlist ?? false;
   const preferredProviderRaw = params.preferredProvider?.trim();
   const preferredProvider = preferredProviderRaw
@@ -235,19 +227,19 @@ export async function promptDefaultModel(
     });
   }
 
-  const providerIds = Array.from(new Set(models.map((entry) => entry.provider))).toSorted((a, b) =>
+  const providers = Array.from(new Set(models.map((entry) => entry.provider))).toSorted((a, b) =>
     a.localeCompare(b),
   );
 
-  const hasPreferredProvider = preferredProvider ? providerIds.includes(preferredProvider) : false;
+  const hasPreferredProvider = preferredProvider ? providers.includes(preferredProvider) : false;
   const shouldPromptProvider =
-    !hasPreferredProvider && providerIds.length > 1 && models.length > PROVIDER_FILTER_THRESHOLD;
+    !hasPreferredProvider && providers.length > 1 && models.length > PROVIDER_FILTER_THRESHOLD;
   if (shouldPromptProvider) {
     const selection = await params.prompter.select({
       message: "Filter models by provider",
       options: [
         { value: "*", label: "All providers" },
-        ...providerIds.map((provider) => {
+        ...providers.map((provider) => {
           const count = models.filter((entry) => entry.provider === provider).length;
           return {
             value: provider,
@@ -294,14 +286,12 @@ export async function promptDefaultModel(
   if (includeManual) {
     options.push({ value: MANUAL_VALUE, label: "Enter model manually" });
   }
-  if (includeProviderPluginSetups && agentDir) {
-    options.push(
-      ...resolveProviderModelPickerEntries({
-        config: cfg,
-        workspaceDir: params.workspaceDir,
-        env: params.env,
-      }),
-    );
+  if (includeVllm && agentDir) {
+    options.push({
+      value: VLLM_VALUE,
+      label: "vLLM (custom)",
+      hint: "Enter vLLM URL + API key + model",
+    });
   }
 
   const seen = new Set<string>();
@@ -347,65 +337,23 @@ export async function promptDefaultModel(
       initialValue: configuredRaw || resolvedKey || undefined,
     });
   }
-  const pluginProviders = resolvePluginProviders({
-    config: cfg,
-    workspaceDir: params.workspaceDir,
-    env: params.env,
-  });
-  const pluginResolution = selection.startsWith("provider-plugin:")
-    ? selection
-    : selection.includes("/")
-      ? null
-      : pluginProviders.some(
-            (provider) => normalizeProviderId(provider.id) === normalizeProviderId(selection),
-          )
-        ? selection
-        : null;
-  if (pluginResolution) {
-    if (!agentDir || !params.runtime) {
+  if (selection === VLLM_VALUE) {
+    if (!agentDir) {
       await params.prompter.note(
-        "Provider setup requires agent and runtime context.",
-        "Provider setup unavailable",
+        "vLLM setup requires an agent directory context.",
+        "vLLM not available",
       );
       return {};
     }
-    const resolved = resolveProviderPluginChoice({
-      providers: pluginProviders,
-      choice: pluginResolution,
-    });
-    if (!resolved) {
-      return {};
-    }
-    const applied = await runProviderPluginAuthMethod({
-      config: cfg,
-      runtime: params.runtime,
+    const { config: nextConfig, modelRef } = await promptAndConfigureVllm({
+      cfg,
       prompter: params.prompter,
-      method: resolved.method,
       agentDir,
-      workspaceDir: params.workspaceDir,
     });
-    if (applied.defaultModel) {
-      await runProviderModelSelectedHook({
-        config: applied.config,
-        model: applied.defaultModel,
-        prompter: params.prompter,
-        agentDir,
-        workspaceDir: params.workspaceDir,
-        env: params.env,
-      });
-    }
-    return { model: applied.defaultModel, config: applied.config };
+
+    return { model: modelRef, config: nextConfig };
   }
-  const model = String(selection);
-  await runProviderModelSelectedHook({
-    config: cfg,
-    model,
-    prompter: params.prompter,
-    agentDir,
-    workspaceDir: params.workspaceDir,
-    env: params.env,
-  });
-  return { model };
+  return { model: String(selection) };
 }
 
 export async function promptModelAllowlist(params: {
