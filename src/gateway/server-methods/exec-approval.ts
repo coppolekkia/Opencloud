@@ -24,10 +24,10 @@ export function createExecApprovalHandlers(
     context: {
       hasExecApprovalClients?: (params?: { excludeConnIds?: ReadonlySet<string> }) => boolean;
     },
-    opts?: { excludeConnIds?: ReadonlySet<string> },
+    probeOpts?: { excludeConnIds?: ReadonlySet<string> },
   ) => {
     if (typeof context.hasExecApprovalClients === "function") {
-      return context.hasExecApprovalClients(opts);
+      return context.hasExecApprovalClients(probeOpts);
     }
     // Fail closed when no operator-scope probe is available.
     return false;
@@ -199,7 +199,10 @@ export function createExecApprovalHandlers(
       }
 
       const requesterConnId =
-        client?.connect?.client?.mode === GATEWAY_CLIENT_MODES.BACKEND ? client?.connId : null;
+        client?.connect?.client?.mode === GATEWAY_CLIENT_MODES.BACKEND &&
+        typeof client?.connId === "string"
+          ? client.connId
+          : null;
       const approverClientsAvailable = hasApprovalClients(context, {
         excludeConnIds: requesterConnId ? new Set([requesterConnId]) : undefined,
       });
