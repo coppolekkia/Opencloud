@@ -521,6 +521,12 @@ export async function runOnboardingWizard(
     skipBootstrap: Boolean(nextConfig.agents?.defaults?.skipBootstrap),
   });
 
+  // Scrape provider first — Firecrawl OAuth here sets key for both scrape and search.
+  {
+    const { setupFetch } = await import("../commands/onboard-fetch.js");
+    nextConfig = await setupFetch(nextConfig, runtime, prompter);
+  }
+
   if (opts.skipSearch) {
     await prompter.note("Skipping search setup.", "Search");
   } else {

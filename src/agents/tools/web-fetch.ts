@@ -103,6 +103,38 @@ function resolveFetchReadabilityEnabled(fetch?: WebFetchConfig): boolean {
   return true;
 }
 
+function resolveFetchProvider(params: {
+  fetch?: WebFetchConfig;
+  firecrawlEnabled: boolean;
+}): FetchProvider {
+  const explicit =
+    params.fetch && "provider" in params.fetch && typeof params.fetch.provider === "string"
+      ? (params.fetch.provider as string).trim().toLowerCase()
+      : "";
+  if (explicit === "firecrawl") {
+    return "firecrawl";
+  }
+  if (explicit === "scrapingbee") {
+    return "scrapingbee";
+  }
+  if (explicit === "readability") {
+    return "readability";
+  }
+  // Backward compat: if firecrawl is explicitly enabled with a key, default to firecrawl.
+  if (params.firecrawlEnabled) {
+    const firecrawlCfg =
+      params.fetch && "firecrawl" in params.fetch ? params.fetch.firecrawl : undefined;
+    if (
+      firecrawlCfg &&
+      typeof firecrawlCfg === "object" &&
+      (firecrawlCfg as { enabled?: boolean }).enabled === true
+    ) {
+      return "firecrawl";
+    }
+  }
+  return "readability";
+}
+
 function resolveFetchMaxCharsCap(fetch?: WebFetchConfig): number {
   const raw =
     fetch && "maxCharsCap" in fetch && typeof fetch.maxCharsCap === "number"
@@ -193,6 +225,79 @@ function resolveFirecrawlMaxAgeMsOrDefault(firecrawl?: FirecrawlFetchConfig): nu
     return resolved;
   }
   return DEFAULT_FIRECRAWL_MAX_AGE_MS;
+}
+
+// ---------------------------------------------------------------------------
+// ScrapingBee — thin proxy wrapper (returns markdown via ScrapingBee's own converter)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_SCRAPINGBEE_BASE_URL = "https://app.scrapingbee.com/api/v1";
+
+type ScrapingBeeFetchConfig =
+  | {
+      apiKey?: unknown;
+      renderJs?: boolean;
+      timeoutSeconds?: number;
+    }
+  | undefined;
+
+function resolveScrapingBeeConfig(fetch?: WebFetchConfig): ScrapingBeeFetchConfig {
+  if (!fetch || typeof fetch !== "object") {
+    return undefined;
+  }
+  const sb = "scrapingbee" in fetch ? fetch.scrapingbee : undefined;
+  if (!sb || typeof sb !== "object") {
+    return undefined;
+  }
+  return sb as ScrapingBeeFetchConfig;
+}
+
+function resolveScrapingBeeApiKey(sb?: ScrapingBeeFetchConfig): string | undefined {
+  const fromConfigRaw =
+    sb && "apiKey" in sb
+      ? normalizeResolvedSecretInputString({
+          value: sb.apiKey,
+          path: "tools.web.fetch.scrapingbee.apiKey",
+        })
+      : undefined;
+  const fromConfig = normalizeSecretInput(fromConfigRaw);
+  const fromEnv = normalizeSecretInput(process.env.SCRAPINGBEE_API_KEY);
+  return fromConfig || fromEnv || undefined;
+}
+
+function resolveScrapingBeeRenderJs(sb?: ScrapingBeeFetchConfig): boolean {
+  return sb?.renderJs === true;
+}
+
+async function fetchViaScrapingBee(params: {
+  url: string;
+  apiKey: string;
+  renderJs: boolean;
+  timeoutSeconds: number;
+}): Promise<{ markdown: string; status: number; resolvedUrl: string }> {
+  const endpoint = new URL(DEFAULT_SCRAPINGBEE_BASE_URL);
+  endpoint.searchParams.set("api_key", params.apiKey);
+  endpoint.searchParams.set("url", params.url);
+  endpoint.searchParams.set("return_page_markdown", "true");
+  if (params.renderJs) {
+    endpoint.searchParams.set("render_js", "true");
+  }
+
+  // Direct fetch is safe here: endpoint is the hardcoded ScrapingBee API, not a user URL.
+  // The user-supplied URL is passed as a query param for ScrapingBee to fetch server-side.
+  const res = await fetch(endpoint.toString(), {
+    method: "GET",
+    signal: AbortSignal.timeout(params.timeoutSeconds * 1000),
+  });
+
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`ScrapingBee API error (${res.status}): ${detail || res.statusText}`);
+  }
+
+  const bodyResult = await readResponseText(res, { maxBytes: DEFAULT_FETCH_MAX_RESPONSE_BYTES });
+  const resolvedUrl = res.headers.get("Spb-resolved-url") || params.url;
+  return { markdown: bodyResult.text, status: res.status, resolvedUrl };
 }
 
 function resolveMaxChars(value: unknown, fallback: number, cap: number): number {
@@ -442,17 +547,27 @@ type FirecrawlRuntimeParams = {
   firecrawlTimeoutSeconds: number;
 };
 
-type WebFetchRuntimeParams = FirecrawlRuntimeParams & {
-  url: string;
-  extractMode: ExtractMode;
-  maxChars: number;
-  maxResponseBytes: number;
-  maxRedirects: number;
-  timeoutSeconds: number;
-  cacheTtlMs: number;
-  userAgent: string;
-  readabilityEnabled: boolean;
+export type FetchProvider = "readability" | "firecrawl" | "scrapingbee";
+
+type ScrapingBeeRuntimeParams = {
+  scrapingBeeApiKey?: string;
+  scrapingBeeRenderJs: boolean;
+  scrapingBeeTimeoutSeconds: number;
 };
+
+type WebFetchRuntimeParams = FirecrawlRuntimeParams &
+  ScrapingBeeRuntimeParams & {
+    url: string;
+    extractMode: ExtractMode;
+    maxChars: number;
+    maxResponseBytes: number;
+    maxRedirects: number;
+    timeoutSeconds: number;
+    cacheTtlMs: number;
+    userAgent: string;
+    readabilityEnabled: boolean;
+    provider: FetchProvider;
+  };
 
 function toFirecrawlContentParams(
   params: FirecrawlRuntimeParams & { url: string; extractMode: ExtractMode },
@@ -507,7 +622,7 @@ async function maybeFetchFirecrawlWebFetchPayload(
 
 async function runWebFetch(params: WebFetchRuntimeParams): Promise<Record<string, unknown>> {
   const cacheKey = normalizeCacheKey(
-    `fetch:${params.url}:${params.extractMode}:${params.maxChars}`,
+    `fetch:${params.provider}:${params.url}:${params.extractMode}:${params.maxChars}`,
   );
   const cached = readCache(FETCH_CACHE, cacheKey);
   if (cached) {
@@ -522,6 +637,94 @@ async function runWebFetch(params: WebFetchRuntimeParams): Promise<Record<string
   }
   if (!["http:", "https:"].includes(parsedUrl.protocol)) {
     throw new Error("Invalid URL: must be http or https");
+  }
+
+  // Provider "firecrawl": use Firecrawl as primary extractor.
+  if (params.provider === "firecrawl") {
+    if (!params.firecrawlApiKey) {
+      throw new Error(
+        "Firecrawl fetch provider selected but no API key configured. Set tools.web.fetch.firecrawl.apiKey or FIRECRAWL_API_KEY.",
+      );
+    }
+    const start = Date.now();
+    try {
+      const payload = await maybeFetchFirecrawlWebFetchPayload({
+        ...params,
+        urlToFetch: params.url,
+        finalUrlFallback: params.url,
+        statusFallback: 200,
+        cacheKey,
+        tookMs: 0,
+      });
+      const elapsed = Date.now() - start;
+      if (payload) {
+        return { ...payload, tookMs: elapsed, provider: "firecrawl" };
+      }
+      throw new Error("Firecrawl fetch failed: no content returned");
+    } catch (err) {
+      logDebug(
+        `[web-fetch] Firecrawl provider failed for ${redactUrlForDebugLog(params.url)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new Error(
+        `Firecrawl fetch failed: ${err instanceof Error ? err.message : "unknown error"}`,
+        { cause: err },
+      );
+    }
+  }
+
+  // Provider "scrapingbee": fetch markdown directly via ScrapingBee API.
+  if (params.provider === "scrapingbee") {
+    if (!params.scrapingBeeApiKey) {
+      throw new Error(
+        "ScrapingBee fetch provider selected but no API key configured. Set tools.web.fetch.scrapingbee.apiKey or SCRAPINGBEE_API_KEY.",
+      );
+    }
+    const start = Date.now();
+    try {
+      const sbResult = await fetchViaScrapingBee({
+        url: params.url,
+        apiKey: params.scrapingBeeApiKey,
+        renderJs: params.scrapingBeeRenderJs,
+        timeoutSeconds: params.scrapingBeeTimeoutSeconds,
+      });
+
+      let text = sbResult.markdown;
+      if (params.extractMode === "text") {
+        text = markdownToText(text);
+      }
+
+      const wrapped = wrapWebFetchContent(text, params.maxChars);
+      const payload: Record<string, unknown> = {
+        url: params.url,
+        finalUrl: sbResult.resolvedUrl,
+        status: sbResult.status,
+        extractMode: params.extractMode,
+        extractor: "scrapingbee",
+        provider: "scrapingbee",
+        externalContent: {
+          untrusted: true,
+          source: "web_fetch",
+          wrapped: true,
+        },
+        truncated: wrapped.truncated,
+        length: wrapped.wrappedLength,
+        rawLength: wrapped.rawLength,
+        wrappedLength: wrapped.wrappedLength,
+        fetchedAt: new Date().toISOString(),
+        tookMs: Date.now() - start,
+        text: wrapped.text,
+      };
+      writeCache(FETCH_CACHE, cacheKey, payload, params.cacheTtlMs);
+      return payload;
+    } catch (err) {
+      logDebug(
+        `[web-fetch] ScrapingBee provider failed for ${redactUrlForDebugLog(params.url)}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      throw new Error(
+        `ScrapingBee fetch failed: ${err instanceof Error ? err.message : "unknown error"}`,
+        { cause: err },
+      );
+    }
   }
 
   const start = Date.now();
@@ -741,6 +944,14 @@ export function createWebFetchTool(options?: {
     firecrawl?.timeoutSeconds ?? fetch?.timeoutSeconds,
     DEFAULT_TIMEOUT_SECONDS,
   );
+  const scrapingBeeConfig = resolveScrapingBeeConfig(fetch);
+  const scrapingBeeApiKey = resolveScrapingBeeApiKey(scrapingBeeConfig);
+  const scrapingBeeRenderJs = resolveScrapingBeeRenderJs(scrapingBeeConfig);
+  const scrapingBeeTimeoutSeconds = resolveTimeoutSeconds(
+    scrapingBeeConfig?.timeoutSeconds ?? fetch?.timeoutSeconds,
+    DEFAULT_TIMEOUT_SECONDS,
+  );
+  const provider = resolveFetchProvider({ fetch, firecrawlEnabled });
   const userAgent =
     (fetch && "userAgent" in fetch && typeof fetch.userAgent === "string" && fetch.userAgent) ||
     DEFAULT_FETCH_USER_AGENT;
@@ -771,6 +982,7 @@ export function createWebFetchTool(options?: {
         cacheTtlMs: resolveCacheTtlMs(fetch?.cacheTtlMinutes, DEFAULT_CACHE_TTL_MINUTES),
         userAgent,
         readabilityEnabled,
+        provider,
         firecrawlEnabled,
         firecrawlApiKey,
         firecrawlBaseUrl,
@@ -779,8 +991,18 @@ export function createWebFetchTool(options?: {
         firecrawlProxy: "auto",
         firecrawlStoreInCache: true,
         firecrawlTimeoutSeconds,
+        scrapingBeeApiKey,
+        scrapingBeeRenderJs,
+        scrapingBeeTimeoutSeconds,
       });
       return jsonResult(result);
     },
   };
 }
+
+export const __testing = {
+  resolveFetchProvider,
+  resolveScrapingBeeApiKey,
+  resolveScrapingBeeConfig,
+  resolveScrapingBeeRenderJs,
+} as const;
