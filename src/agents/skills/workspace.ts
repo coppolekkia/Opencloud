@@ -325,7 +325,7 @@ function loadSkillEntries(
           rootRealPath,
           candidatePath: baseDir,
         })
-      : tryRealpath(baseDir) ?? path.resolve(baseDir);
+      : (tryRealpath(baseDir) ?? path.resolve(baseDir));
     if (!baseDirRealPath) return [];
 
     // If the root itself is a skill directory, just load it directly (but enforce size cap).
