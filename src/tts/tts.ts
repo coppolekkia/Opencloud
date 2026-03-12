@@ -610,14 +610,16 @@ export async function textToSpeech(params: {
       try {
         const apiKey = resolveTtsApiKey(config, provider) ?? "";
         const fetchFn = resolveProxyFetchFromEnv();
-        const providerOverrides =
-          params.overrides?.provider === provider
-            ? (params.overrides as Record<string, { voice?: string; model?: string }>)[provider]
-            : undefined;
+        const allOverrides = params.overrides as Record<string, unknown> | undefined;
+        const providerOverrides = allOverrides?.[provider] as
+          | { model?: string; modelId?: string; voice?: string; voiceId?: string }
+          | undefined;
         const result = await pluginTtsProvider.textToSpeech({
           text: params.text,
           model: providerOverrides?.model,
+          modelId: providerOverrides?.modelId,
           voice: providerOverrides?.voice,
+          voiceId: providerOverrides?.voiceId,
           apiKey,
           fetchFn,
           timeoutMs: config.timeoutMs,

@@ -109,7 +109,9 @@ export type ImageDescriptionResult = {
 export type TextToSpeechRequest = {
   text: string;
   model?: string;
+  modelId?: string;
   voice?: string;
+  voiceId?: string;
   apiKey: string;
   baseUrl?: string;
   headers?: Record<string, string>;
