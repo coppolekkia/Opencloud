@@ -38,6 +38,13 @@ describe("failover-error", () => {
     );
     expect(resolveFailoverReasonFromError({ message: "stop reason: abort" })).toBe("timeout");
     expect(resolveFailoverReasonFromError({ message: "reason: abort" })).toBe("timeout");
+    expect(resolveFailoverReasonFromError({ message: "Unhandled stop reason: sensitive" })).toBe(
+      "timeout",
+    );
+    expect(resolveFailoverReasonFromError({ message: "stop reason: sensitive" })).toBe(
+      "timeout",
+    );
+    expect(resolveFailoverReasonFromError({ message: "reason: sensitive" })).toBe("timeout");
   });
 
   it("treats AbortError reason=abort as timeout", () => {
