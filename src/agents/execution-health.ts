@@ -162,7 +162,13 @@ type ToolCallEntry = {
 
 function fingerprintMessage(msg: AgentMessage): string {
   const timestamp = getMessageTimestamp(msg, -1);
-  const payload = typeof msg.content === "string" ? msg.content : serializeToolArgs(msg.content);
+  const content = (msg as { content?: unknown }).content;
+  const payload =
+    typeof content === "string"
+      ? content
+      : content !== undefined
+        ? serializeToolArgs(content)
+        : serializeToolArgs({ role: msg.role });
   const digest = createHash("sha256").update(payload).digest("hex").slice(0, 16);
   return `${msg.role}:${timestamp}:${digest}`;
 }
