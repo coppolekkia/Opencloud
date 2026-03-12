@@ -16,6 +16,13 @@ export {
   normalizeExecHost,
   normalizeExecSecurity,
 } from "../infra/exec-approvals.js";
+import type { AccessPolicyConfig } from "../config/types.tools.js";
+import { applyScriptPolicyOverride, resolveArgv0 } from "../infra/access-policy.js";
+import { isBwrapAvailable, wrapCommandWithBwrap } from "../infra/exec-sandbox-bwrap.js";
+import {
+  generateSeatbeltProfile,
+  wrapCommandWithSeatbelt,
+} from "../infra/exec-sandbox-seatbelt.js";
 import { logWarn } from "../logger.js";
 import type { ManagedRun } from "../process/supervisor/index.js";
 import { getProcessSupervisor } from "../process/supervisor/index.js";
@@ -286,6 +293,30 @@ export function emitExecSystemEvent(
   requestHeartbeatNow(scopedHeartbeatWakeOptions(sessionKey, { reason: "exec-event" }));
 }
 
+// Warn once per process when OS-level exec enforcement is unavailable and
+// access-policy permissions are configured — so operators know exec runs unconfined.
+let _bwrapUnavailableWarned = false;
+function _warnBwrapUnavailableOnce(): void {
+  if (_bwrapUnavailableWarned) {
+    return;
+  }
+  _bwrapUnavailableWarned = true;
+  console.error(
+    "[access-policy] WARNING: bwrap is not available on this Linux host — exec commands run unconfined. Install bubblewrap to enable OS-level exec enforcement.",
+  );
+}
+
+let _windowsUnconfiguredWarned = false;
+function _warnWindowsUnconfiguredOnce(): void {
+  if (_windowsUnconfiguredWarned) {
+    return;
+  }
+  _windowsUnconfiguredWarned = true;
+  console.error(
+    "[access-policy] WARNING: OS-level exec enforcement is not supported on Windows — exec commands run unconfined even when access-policy permissions are configured.",
+  );
+}
+
 export async function runExecProcess(opts: {
   command: string;
   // Execute this instead of `command` (which is kept for display/session/logging).
@@ -305,10 +336,73 @@ export async function runExecProcess(opts: {
   sessionKey?: string;
   timeoutSec: number | null;
   onUpdate?: (partialResult: AgentToolResult<ExecToolDetails>) => void;
+  /** When set, wrap the exec command with OS-level path enforcement. */
+  permissions?: AccessPolicyConfig;
 }): Promise<ExecProcessHandle> {
   const startedAt = Date.now();
   const sessionId = createSessionSlug();
-  const execCommand = opts.execCommand ?? opts.command;
+
+  // Apply OS-level path enforcement when permissions are configured and we are
+  // running on the host (no sandbox override). This wraps the command with
+  // sandbox-exec (macOS) or bwrap (Linux) so that variable-expanded paths are
+  // caught at the syscall layer.
+  // Always wrap opts.command (the original shell string) — not opts.execCommand
+  // (the allowlist-enforced/arg-quoted variant) — so shell features like ~
+  // expansion, redirections (2>/dev/null), and pipes are preserved for the shell
+  // spawned inside the sandbox.
+  let baseExecCommand = opts.execCommand ?? opts.command;
+  if (opts.permissions && !opts.sandbox) {
+    // Apply per-script policy overlay when the command's argv[0] has a scripts entry.
+    // Overlay merges grant/restrict for this exec call only — no subprocess inheritance.
+    let effectivePermissions = opts.permissions;
+    let scriptOverrideRules: Record<string, string> | undefined;
+    if (opts.permissions.scripts && Object.keys(opts.permissions.scripts).length > 0) {
+      const resolvedArgv0 = resolveArgv0(opts.command, opts.workdir);
+      if (resolvedArgv0) {
+        const { policy, overrideRules, hashMismatch } = applyScriptPolicyOverride(
+          opts.permissions,
+          resolvedArgv0,
+        );
+        if (hashMismatch) {
+          throw new Error(
+            `exec denied: ${resolvedArgv0} failed sha256 verification (content does not match access-policy scripts entry)`,
+          );
+        }
+        effectivePermissions = policy;
+        scriptOverrideRules = overrideRules;
+      }
+    }
+    if (process.platform === "darwin") {
+      const profile = generateSeatbeltProfile(effectivePermissions, undefined, scriptOverrideRules);
+      // Prefer the allowlist-canonicalized command (execCommand) so runtime
+      // execution matches what the allowlist actually analyzed/pinned.
+      baseExecCommand = wrapCommandWithSeatbelt(opts.execCommand ?? opts.command, profile);
+    } else if (process.platform === "linux") {
+      if (await isBwrapAvailable()) {
+        // Merge script override rules into the effective policy for bwrap.
+        // bwrap uses bind mounts sorted by path length — no last-match-wins ordering
+        // issue, so merging overrideRules directly into rules is correct.
+        const bwrapPermissions =
+          scriptOverrideRules && Object.keys(scriptOverrideRules).length > 0
+            ? {
+                ...effectivePermissions,
+                rules: { ...effectivePermissions.rules, ...scriptOverrideRules },
+              }
+            : effectivePermissions;
+        // Prefer the allowlist-canonicalized command (execCommand) so runtime
+        // execution matches what the allowlist actually analyzed/pinned.
+        baseExecCommand = wrapCommandWithBwrap(opts.execCommand ?? opts.command, bwrapPermissions);
+      } else {
+        // bwrap is unavailable — exec will run unconfined. Warn once so the
+        // operator knows access-policy exec restrictions are not enforced.
+        _warnBwrapUnavailableOnce();
+      }
+    } else {
+      // Windows (or other unsupported platform) — no OS-level sandbox available.
+      _warnWindowsUnconfiguredOnce();
+    }
+  }
+  const execCommand = baseExecCommand;
   const supervisor = getProcessSupervisor();
   const shellRuntimeEnv: Record<string, string> = {
     ...opts.env,

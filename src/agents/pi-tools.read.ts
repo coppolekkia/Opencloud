@@ -1,8 +1,11 @@
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentToolResult } from "@mariozechner/pi-agent-core";
 import { createEditTool, createReadTool, createWriteTool } from "@mariozechner/pi-coding-agent";
+import type { AccessPolicyConfig } from "../config/types.tools.js";
+import { checkAccessPolicy } from "../infra/access-policy.js";
 import {
   appendFileWithinRoot,
   SafeOpenError,
@@ -27,6 +30,58 @@ import { assertSandboxPath } from "./sandbox-paths.js";
 import type { SandboxFsBridge } from "./sandbox/fs-bridge.js";
 import { sanitizeToolResultImages } from "./tool-images.js";
 
+/**
+ * Resolve symlinks before a policy check. For paths that don't exist yet
+ * (e.g. a new file being created), resolves the parent directory so that
+ * intermediate symlinks are followed. Without this, a write to
+ * `/allowed/link/new.txt` where `link → /denied` would pass the check
+ * (path.resolve does not follow symlinks) and then land in the denied
+ * target when fs.writeFile follows the symlink.
+ */
+function safeRealpath(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    // Path doesn't exist yet — walk up ancestors until we find one that exists,
+    // resolve it, then reconstruct the full path. This handles deep non-existent
+    // trees like /allowed/link/newdir/file where link is a symlink: resolving
+    // just one parent level fails when newdir also doesn't exist, leaving the
+    // symlink unresolved and allowing a policy bypass via path.resolve.
+    const parts: string[] = [];
+    let ancestor = p;
+    while (true) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) {
+        // Reached filesystem root without finding an existing ancestor.
+        return path.resolve(p);
+      }
+      parts.unshift(path.basename(ancestor));
+      ancestor = parent;
+      try {
+        return path.join(realpathSync(ancestor), ...parts);
+      } catch {
+        // Keep walking up.
+      }
+    }
+  }
+}
+
+/** Throws if writing absolutePath is denied by the given permissions config. */
+function assertWriteAccessPermitted(absolutePath: string, permissions: AccessPolicyConfig): void {
+  const resolved = safeRealpath(absolutePath);
+  if (checkAccessPolicy(resolved, "write", permissions) === "deny") {
+    throw new Error(`Permission denied: write access to ${resolved} is not allowed.`);
+  }
+}
+
+/** Throws if reading absolutePath is denied by the given permissions config. */
+function assertReadAccessPermitted(absolutePath: string, permissions: AccessPolicyConfig): void {
+  const resolved = safeRealpath(absolutePath);
+  if (checkAccessPolicy(resolved, "read", permissions) === "deny") {
+    throw new Error(`Permission denied: read access to ${resolved} is not allowed.`);
+  }
+}
+
 export {
   CLAUDE_PARAM_GROUPS,
   assertRequiredParams,
@@ -42,6 +97,7 @@ type ImageContentBlock = Extract<ToolContentBlock, { type: "image" }>;
 type TextContentBlock = Extract<ToolContentBlock, { type: "text" }>;
 
 const DEFAULT_READ_PAGE_MAX_BYTES = 50 * 1024;
+
 const MAX_ADAPTIVE_READ_MAX_BYTES = 512 * 1024;
 const ADAPTIVE_READ_CONTEXT_SHARE = 0.2;
 const CHARS_PER_TOKEN_ESTIMATE = 4;
@@ -50,6 +106,9 @@ const MAX_ADAPTIVE_READ_PAGES = 8;
 type OpenClawReadToolOptions = {
   modelContextWindowTokens?: number;
   imageSanitization?: ImageSanitizationLimits;
+  permissions?: AccessPolicyConfig;
+  /** Workspace root used to resolve relative paths for permission checks. */
+  workspaceRoot?: string;
 };
 
 type ReadTruncationDetails = {
@@ -621,14 +680,20 @@ export function createSandboxedEditTool(params: SandboxToolParams) {
   return wrapToolParamNormalization(base, CLAUDE_PARAM_GROUPS.edit);
 }
 
-export function createHostWorkspaceWriteTool(root: string, options?: { workspaceOnly?: boolean }) {
+export function createHostWorkspaceWriteTool(
+  root: string,
+  options?: { workspaceOnly?: boolean; permissions?: AccessPolicyConfig },
+) {
   const base = createWriteTool(root, {
     operations: createHostWriteOperations(root, options),
   }) as unknown as AnyAgentTool;
   return wrapToolParamNormalization(base, CLAUDE_PARAM_GROUPS.write);
 }
 
-export function createHostWorkspaceEditTool(root: string, options?: { workspaceOnly?: boolean }) {
+export function createHostWorkspaceEditTool(
+  root: string,
+  options?: { workspaceOnly?: boolean; permissions?: AccessPolicyConfig },
+) {
   const base = createEditTool(root, {
     operations: createHostEditOperations(root, options),
   }) as unknown as AnyAgentTool;
@@ -649,6 +714,18 @@ export function createOpenClawReadTool(
         normalized ??
         (params && typeof params === "object" ? (params as Record<string, unknown>) : undefined);
       assertRequiredParams(record, CLAUDE_PARAM_GROUPS.read, base.name);
+      const filePath = typeof record?.path === "string" ? String(record.path) : "<unknown>";
+      // Path-level permission check (when tools.fs.permissions is configured).
+      if (options?.permissions && filePath !== "<unknown>") {
+        const resolvedPath = safeRealpath(
+          path.isAbsolute(filePath)
+            ? filePath
+            : path.resolve(options.workspaceRoot ?? process.cwd(), filePath),
+        );
+        if (checkAccessPolicy(resolvedPath, "read", options.permissions) === "deny") {
+          throw new Error(`Permission denied: read access to ${resolvedPath} is not allowed.`);
+        }
+      }
       const result = await executeReadWithAdaptivePaging({
         base,
         toolCallId,
@@ -656,7 +733,6 @@ export function createOpenClawReadTool(
         signal,
         maxBytes: resolveAdaptiveReadMaxBytes(options),
       });
-      const filePath = typeof record?.path === "string" ? String(record.path) : "<unknown>";
       const strippedDetailsResult = stripReadTruncationContentDetails(result);
       const normalizedResult = await normalizeReadImageResult(strippedDetailsResult, filePath);
       return sanitizeToolResultImages(
@@ -718,29 +794,45 @@ async function writeHostFile(absolutePath: string, content: string) {
   await fs.writeFile(resolved, content, "utf-8");
 }
 
-function createHostWriteOperations(root: string, options?: { workspaceOnly?: boolean }) {
+function createHostWriteOperations(
+  root: string,
+  options?: { workspaceOnly?: boolean; permissions?: AccessPolicyConfig },
+) {
   const workspaceOnly = options?.workspaceOnly ?? false;
+  const permissions = options?.permissions;
+
+  function assertWritePermitted(absolutePath: string): void {
+    if (permissions) {
+      assertWriteAccessPermitted(absolutePath, permissions);
+    }
+  }
 
   if (!workspaceOnly) {
     // When workspaceOnly is false, allow writes anywhere on the host
     return {
       mkdir: async (dir: string) => {
+        assertWritePermitted(dir);
         const resolved = path.resolve(dir);
         await fs.mkdir(resolved, { recursive: true });
       },
-      writeFile: writeHostFile,
+      writeFile: async (absolutePath: string, content: string) => {
+        assertWritePermitted(absolutePath);
+        await writeHostFile(absolutePath, content);
+      },
     } as const;
   }
 
   // When workspaceOnly is true, enforce workspace boundary
   return {
     mkdir: async (dir: string) => {
+      assertWritePermitted(dir);
       const relative = toRelativeWorkspacePath(root, dir, { allowRoot: true });
       const resolved = relative ? path.resolve(root, relative) : path.resolve(root);
       await assertSandboxPath({ filePath: resolved, cwd: root, root });
       await fs.mkdir(resolved, { recursive: true });
     },
     writeFile: async (absolutePath: string, content: string) => {
+      assertWritePermitted(absolutePath);
       const relative = toRelativeWorkspacePath(root, absolutePath);
       await writeFileWithinRoot({
         rootDir: root,
@@ -752,18 +844,36 @@ function createHostWriteOperations(root: string, options?: { workspaceOnly?: boo
   } as const;
 }
 
-function createHostEditOperations(root: string, options?: { workspaceOnly?: boolean }) {
+function createHostEditOperations(
+  root: string,
+  options?: { workspaceOnly?: boolean; permissions?: AccessPolicyConfig },
+) {
   const workspaceOnly = options?.workspaceOnly ?? false;
+  const permissions = options?.permissions;
+
+  // Edit = read + write the same file; check both permissions.
+  // A write-only policy ("-w-") must not allow reading protected file contents.
+  function assertEditPermitted(absolutePath: string): void {
+    if (permissions) {
+      assertReadAccessPermitted(absolutePath, permissions);
+      assertWriteAccessPermitted(absolutePath, permissions);
+    }
+  }
 
   if (!workspaceOnly) {
     // When workspaceOnly is false, allow edits anywhere on the host
     return {
       readFile: async (absolutePath: string) => {
+        assertEditPermitted(absolutePath);
         const resolved = path.resolve(absolutePath);
         return await fs.readFile(resolved);
       },
-      writeFile: writeHostFile,
+      writeFile: async (absolutePath: string, content: string) => {
+        assertEditPermitted(absolutePath);
+        await writeHostFile(absolutePath, content);
+      },
       access: async (absolutePath: string) => {
+        assertEditPermitted(absolutePath);
         const resolved = path.resolve(absolutePath);
         await fs.access(resolved);
       },
@@ -773,6 +883,7 @@ function createHostEditOperations(root: string, options?: { workspaceOnly?: bool
   // When workspaceOnly is true, enforce workspace boundary
   return {
     readFile: async (absolutePath: string) => {
+      assertEditPermitted(absolutePath);
       const relative = toRelativeWorkspacePath(root, absolutePath);
       const safeRead = await readFileWithinRoot({
         rootDir: root,
@@ -781,6 +892,7 @@ function createHostEditOperations(root: string, options?: { workspaceOnly?: bool
       return safeRead.buffer;
     },
     writeFile: async (absolutePath: string, content: string) => {
+      assertEditPermitted(absolutePath);
       const relative = toRelativeWorkspacePath(root, absolutePath);
       await writeFileWithinRoot({
         rootDir: root,
@@ -790,6 +902,7 @@ function createHostEditOperations(root: string, options?: { workspaceOnly?: bool
       });
     },
     access: async (absolutePath: string) => {
+      assertEditPermitted(absolutePath);
       let relative: string;
       try {
         relative = toRelativeWorkspacePath(root, absolutePath);

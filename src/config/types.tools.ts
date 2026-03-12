@@ -274,12 +274,68 @@ export type ExecToolConfig = {
   };
 };
 
+/**
+ * Three-character RWX permission string: index 0 = read, 1 = write, 2 = execute.
+ * Each position is either the permission letter or '-' for denied.
+ * Examples: "rwx", "rw-", "r--", "---".
+ */
+export type PermStr = string;
+
+export type AccessPolicyConfig = {
+  /**
+   * Path-glob → permission string map. Longest matching glob wins.
+   * Globs support * (non-separator wildcard), ** (any path), ? (single char).
+   * ~ is expanded to the home directory.
+   */
+  rules?: Record<string, PermStr>;
+  /**
+   * Always-block path globs. Deny wins over rules on any conflict.
+   */
+  deny?: string[];
+  /**
+   * Catch-all permission for paths not matched by rules (default: "---").
+   */
+  default?: PermStr;
+  /**
+   * Per-script policy overrides keyed by absolute resolved path to the executable (argv[0]).
+   * When the exec command's argv[0] resolves to a matching key, the override is merged
+   * over the agent policy for that exec call only. Keys must be absolute paths.
+   * Use `chmod +x` to make scripts directly executable so argv[0] is the script itself
+   * (not the interpreter).
+   */
+  scripts?: Record<string, ScriptPolicyOverride>;
+};
+
+/**
+ * Per-script policy overlay applied when a specific executable is invoked as argv[0].
+ * Mirrors AccessPolicyConfig — same fields, same merge semantics, scoped to this exec only.
+ */
+export type ScriptPolicyOverride = {
+  /**
+   * Optional SHA-256 hex digest of the script file.
+   * When set, exec is denied if the file content does not match (prevents script swap attacks).
+   */
+  sha256?: string;
+  /**
+   * Path-glob → permission overrides for this exec call only.
+   * Shallow-merged over agent rules; override key wins on collision.
+   * Use to elevate (add new perms) or narrow (reduce existing perms) specific paths.
+   */
+  rules?: Record<string, PermStr>;
+  /**
+   * Additional deny globs for this exec call only. Additive — cannot be removed by rules.
+   */
+  deny?: string[];
+};
+
 export type FsToolsConfig = {
   /**
    * Restrict filesystem tools (read/write/edit/apply_patch) to the agent workspace directory.
    * Default: false (unrestricted, matches legacy behavior).
    */
   workspaceOnly?: boolean;
+  // Path-scoped RWX permissions are configured in the sidecar file
+  // ~/.openclaw/access-policy.json, not in openclaw.json.
 };
 
 export type AgentToolsConfig = {
