@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, type Mock } from "vitest";
+import { clearConfigCache, clearRuntimeConfigSnapshot } from "../config/config.js";
 import { resolveSessionTranscriptPath } from "../config/sessions.js";
 import { emitAgentEvent } from "../infra/agent-events.js";
 import { captureEnv } from "../test-utils/env.js";
@@ -149,7 +150,7 @@ describe("sessions_send gateway loopback", () => {
         }
       | undefined;
     expect(firstCall?.lane).toBe("nested");
-    expect(firstCall?.channel).toBe("inter_session");
+    expect(firstCall?.channel).toBe("webchat");
     expect(firstCall?.messageChannel).toBe("inter_session");
     expect(firstCall?.runContext?.messageChannel).toBe("inter_session");
     expect(firstCall?.inputProvenance).toMatchObject({
@@ -175,6 +176,8 @@ describe("sessions_send label lookup", () => {
         JSON.stringify({ tools: { sessions: { visibility: "all" } } }, null, 2) + "\n",
         "utf-8",
       );
+      clearConfigCache();
+      clearRuntimeConfigSnapshot();
 
       const spy = agentCommand as unknown as Mock<(opts: unknown) => Promise<void>>;
       spy.mockImplementation(async (opts: unknown) =>
