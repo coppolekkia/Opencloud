@@ -100,7 +100,7 @@ export function registerFeishuSubagentHooks(api: OpenClawPluginApi) {
     let binding: (typeof bindings)[number] | undefined;
     if (requesterTo || requesterThreadId) {
       binding = bindings.find((entry) => {
-        if (requesterThreadId && entry.conversationId.includes(`:topic:${requesterThreadId}`)) {
+        if (requesterThreadId && entry.conversationId.endsWith(`:topic:${requesterThreadId}`)) {
           return true;
         }
         if (requesterTo && entry.conversationId === requesterTo) {
