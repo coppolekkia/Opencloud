@@ -132,10 +132,19 @@ export async function listMemoryFiles(
   const seen = new Set<string>();
   const deduped: string[] = [];
   for (const entry of result) {
-    let key = entry;
+    let key: string;
     try {
-      key = await fs.realpath(entry);
-    } catch {}
+      // Use file identity (dev:ino) to handle case-insensitive filesystems
+      // where MEMORY.md and memory.md resolve to the same file.
+      const stat = await fs.stat(entry);
+      key = `${stat.dev}:${stat.ino}`;
+    } catch {
+      try {
+        key = await fs.realpath(entry);
+      } catch {
+        key = entry;
+      }
+    }
     if (seen.has(key)) {
       continue;
     }
