@@ -212,6 +212,16 @@ export function clearExpiredCooldowns(store: AuthProfileStore, now?: number): bo
 
     if (cooldownExpired) {
       stats.cooldownUntil = undefined;
+      // Reset transient error counters when cooldown expires so the next
+      // failure doesn't escalate backoff using stale counts. Without this,
+      // cross-provider fallbacks are blocked after a 429 because the primary
+      // provider's error count keeps growing and re-enters cooldown instantly.
+      // Only reset counters here if no disabledUntil is still active;
+      // otherwise the billing/auth error history would be wiped prematurely.
+      if (!isActiveUnusableWindow(stats.disabledUntil, ts)) {
+        stats.errorCount = 0;
+        stats.failureCounts = undefined;
+      }
       profileMutated = true;
     }
     if (disabledExpired) {
