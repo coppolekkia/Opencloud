@@ -64,11 +64,21 @@ export function applyModelOverrideToSessionEntry(params: {
     }
   }
 
-  // Clear stale fallback notice when the user explicitly switches models.
+  // Clear stale fallback notice and cached context/token values when the user
+  // explicitly switches models. Without this, `/status` shows stale context
+  // tokens (often 0) from the previous model instead of recomputing against
+  // the new model's context window.
   if (updated) {
     delete entry.fallbackNoticeSelectedModel;
     delete entry.fallbackNoticeActiveModel;
     delete entry.fallbackNoticeReason;
+    delete entry.contextTokens;
+    delete entry.totalTokens;
+    delete entry.totalTokensFresh;
+    delete entry.inputTokens;
+    delete entry.outputTokens;
+    delete entry.cacheRead;
+    delete entry.cacheWrite;
     entry.updatedAt = Date.now();
   }
 
