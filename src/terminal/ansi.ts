@@ -29,15 +29,24 @@ export function splitGraphemes(input: string): string[] {
 
 /**
  * Sanitize a value for safe interpolation into log messages.
- * Strips ANSI escape sequences, C0 control characters (U+0000–U+001F),
- * and DEL (U+007F) to prevent log forging / terminal escape injection (CWE-117).
+ * Strips ANSI escape sequences, C0/C1 control characters, DEL (U+007F),
+ * and Unicode line/paragraph separators to prevent log forging /
+ * terminal escape injection (CWE-117).
  */
 export function sanitizeForLog(v: string): string {
-  let out = stripAnsi(v);
-  for (let c = 0; c <= 0x1f; c++) {
-    out = out.replaceAll(String.fromCharCode(c), "");
+  const out = stripAnsi(v);
+  let sanitized = "";
+  for (const ch of out) {
+    const code = ch.codePointAt(0) ?? 0;
+    const isC0 = code >= 0x00 && code <= 0x1f;
+    const isDelOrC1 = code >= 0x7f && code <= 0x9f;
+    const isSeparator = code === 0x2028 || code === 0x2029;
+    if (isC0 || isDelOrC1 || isSeparator) {
+      continue;
+    }
+    sanitized += ch;
   }
-  return out.replaceAll(String.fromCharCode(0x7f), "");
+  return sanitized;
 }
 
 function isZeroWidthCodePoint(codePoint: number): boolean {
