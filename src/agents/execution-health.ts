@@ -147,12 +147,12 @@ function serializeToolArgs(args: unknown): string {
 }
 
 function hashToolCall(name: string, args: unknown): string {
-  return `${name}:${serializeToolArgs(args)}`;
+  const payload = `${name}:${serializeToolArgs(args)}`;
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 type ToolCallEntry = {
   name: string;
-  args: unknown;
   hash: string;
   timestamp: number;
   isWrite: boolean;
@@ -267,7 +267,6 @@ function extractToolCalls(messages: AgentMessage[], afterIndex: number): ToolCal
 
       entries.push({
         name,
-        args,
         hash: hashToolCall(name, args),
         timestamp,
         isWrite,
