@@ -595,7 +595,11 @@ export async function textToSpeech(params: {
   }
 
   const otherBuiltins = TTS_PROVIDERS.filter((p) => p.toLowerCase() !== normalizedPrimary);
-  const providerOrder = [primaryProvider, ...customPlugins, ...otherBuiltins];
+  const providerOrder: string[] = [];
+  if (primaryProvider) {
+    providerOrder.push(primaryProvider);
+  }
+  providerOrder.push(...customPlugins, ...otherBuiltins);
 
   const errors: string[] = [];
 
@@ -812,7 +816,11 @@ export async function textToSpeechTelephony(params: {
   }
 
   const otherBuiltinsTelephony = TTS_PROVIDERS.filter((p) => p.toLowerCase() !== normalizedUser);
-  const providers = [userProvider, ...customPluginsTelephony, ...otherBuiltinsTelephony];
+  const providers: string[] = [];
+  if (userProvider) {
+    providers.push(userProvider);
+  }
+  providers.push(...customPluginsTelephony, ...otherBuiltinsTelephony);
 
   const errors: string[] = [];
 

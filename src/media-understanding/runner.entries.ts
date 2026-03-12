@@ -584,8 +584,8 @@ export async function runProviderEntry(params: {
     let audioResult: { text: string; model?: string };
 
     if (isPluginProvider) {
-      // Plugin providers: call directly without API key rotation
-      audioResult = await transcribeAudio({
+      // Plugin providers: call their method directly without API key rotation
+      audioResult = await provider.transcribeAudio({
         buffer: media.buffer,
         fileName: media.fileName,
         mime: media.mime,
@@ -667,8 +667,8 @@ export async function runProviderEntry(params: {
   let videoResult: { text: string; model?: string };
 
   if (isPluginProvider) {
-    // Plugin providers: call directly without API key rotation
-    videoResult = await describeVideo({
+    // Plugin providers: call their method directly without API key rotation
+    videoResult = await provider.describeVideo({
       buffer: media.buffer,
       fileName: media.fileName,
       mime: media.mime,
