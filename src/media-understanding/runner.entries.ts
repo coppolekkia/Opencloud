@@ -583,21 +583,27 @@ export async function runProviderEntry(params: {
 
     let audioResult: { text: string; model?: string };
 
-    if (isPluginProvider) {
-      // Plugin providers: call their method directly without API key rotation
-      audioResult = await provider.transcribeAudio({
-        buffer: media.buffer,
-        fileName: media.fileName,
-        mime: media.mime,
-        apiKey: apiKeys[0] ?? "",
-        baseUrl,
-        headers,
-        model,
-        language: entry.language ?? params.config?.language ?? cfg.tools?.media?.audio?.language,
-        prompt,
-        query: providerQuery,
-        timeoutMs,
-        fetchFn,
+    if (isPluginProvider && provider.transcribeAudio) {
+      const pluginTranscribeAudio = provider.transcribeAudio;
+      audioResult = await executeWithApiKeyRotation({
+        provider: providerId,
+        apiKeys,
+        execute: async (apiKey) =>
+          pluginTranscribeAudio({
+            buffer: media.buffer,
+            fileName: media.fileName,
+            mime: media.mime,
+            apiKey,
+            baseUrl,
+            headers,
+            model,
+            language:
+              entry.language ?? params.config?.language ?? cfg.tools?.media?.audio?.language,
+            prompt,
+            query: providerQuery,
+            timeoutMs,
+            fetchFn,
+          }),
       });
     } else {
       audioResult = await executeWithApiKeyRotation({
@@ -666,19 +672,24 @@ export async function runProviderEntry(params: {
 
   let videoResult: { text: string; model?: string };
 
-  if (isPluginProvider) {
-    // Plugin providers: call their method directly without API key rotation
-    videoResult = await provider.describeVideo({
-      buffer: media.buffer,
-      fileName: media.fileName,
-      mime: media.mime,
-      apiKey: apiKeys[0] ?? "",
-      baseUrl,
-      headers,
-      model: entry.model,
-      prompt,
-      timeoutMs,
-      fetchFn,
+  if (isPluginProvider && provider.describeVideo) {
+    const pluginDescribeVideo = provider.describeVideo;
+    videoResult = await executeWithApiKeyRotation({
+      provider: providerId,
+      apiKeys,
+      execute: (apiKey) =>
+        pluginDescribeVideo({
+          buffer: media.buffer,
+          fileName: media.fileName,
+          mime: media.mime,
+          apiKey,
+          baseUrl,
+          headers,
+          model: entry.model,
+          prompt,
+          timeoutMs,
+          fetchFn,
+        }),
     });
   } else {
     videoResult = await executeWithApiKeyRotation({
