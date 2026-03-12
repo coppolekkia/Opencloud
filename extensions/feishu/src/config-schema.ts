@@ -17,14 +17,20 @@ const FeishuConnectionModeSchema = z.enum(["websocket", "webhook"]);
 const ToolPolicySchema = z
   .object({
     allow: z.array(z.string()).optional(),
+    alsoAllow: z.array(z.string()).optional(),
     deny: z.array(z.string()).optional(),
   })
   .strict()
   .optional();
 
+const ToolPolicyBySenderSchema = z.record(z.string(), ToolPolicySchema).optional();
+
 const DmConfigSchema = z
   .object({
+    historyLimit: z.number().int().min(0).optional(),
     enabled: z.boolean().optional(),
+    tools: ToolPolicySchema,
+    toolsBySender: ToolPolicyBySenderSchema,
     systemPrompt: z.string().optional(),
   })
   .strict()
@@ -135,6 +141,7 @@ export const FeishuGroupSchema = z
   .object({
     requireMention: z.boolean().optional(),
     tools: ToolPolicySchema,
+    toolsBySender: ToolPolicyBySenderSchema,
     skills: z.array(z.string()).optional(),
     enabled: z.boolean().optional(),
     allowFrom: z.array(z.union([z.string(), z.number()])).optional(),
