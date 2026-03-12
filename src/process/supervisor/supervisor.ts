@@ -89,7 +89,7 @@ export function createProcessSupervisor(): ProcessSupervisor {
     const noOutputTimeoutMs = clampTimeout(input.noOutputTimeoutMs);
 
     const setForcedReason = (reason: TerminationReason) => {
-      if (forcedReason) {
+      if (settled || forcedReason) {
         return;
       }
       forcedReason = reason;
@@ -207,7 +207,16 @@ export function createProcessSupervisor(): ProcessSupervisor {
         settled = true;
         clearTimers();
         adapter.dispose();
-        active.delete(runId);
+        // Yield to the event loop so that any stdout/stderr data events
+        // still queued in the I/O phase are delivered before we snapshot
+        // stdout/stderr.  This closes a race where block-buffered child
+        // output (e.g. bun on a pipe inside Docker) is flushed at exit
+        // and the data callback fires in the same libuv poll cycle as
+        // the 'close' event.  The settled flag (set above) prevents
+        // cancel()/setForcedReason() from interfering during the yield.
+        // active.delete is deferred until after registry.finalize to
+        // prevent runId reuse before the record is written.  #30711
+        await new Promise<void>((resolve) => setImmediate(resolve));
 
         const reason: TerminationReason =
           forcedReason ?? (result.signal != null ? ("signal" as const) : ("exit" as const));
@@ -226,6 +235,7 @@ export function createProcessSupervisor(): ProcessSupervisor {
           exitCode: exit.exitCode,
           exitSignal: exit.exitSignal,
         });
+        active.delete(runId);
         return exit;
       })().catch((err) => {
         if (!settled) {
