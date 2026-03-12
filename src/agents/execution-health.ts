@@ -118,12 +118,17 @@ function serializeToolArgs(args: unknown): string {
       return current.slice(0, 25).map((entry) => visit(entry, depth + 1));
     }
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(current).slice(0, 25)) {
-      if (budget <= 0) {
+    let count = 0;
+    for (const key in current as Record<string, unknown>) {
+      if (!Object.prototype.hasOwnProperty.call(current, key)) {
+        continue;
+      }
+      if (budget <= 0 || count >= 25) {
         break;
       }
+      count++;
       budget -= key.length;
-      out[key] = visit(entry, depth + 1);
+      out[key] = visit((current as Record<string, unknown>)[key], depth + 1);
     }
     return out;
   };
