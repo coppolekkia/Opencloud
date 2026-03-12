@@ -211,48 +211,63 @@ function getPluginEmbeddingProvidersSync(
         id: normalizedId,
         model: p.id,
         embedQuery: async (text: string) => {
-          if (!embedFn) {
-            throw new Error(`Plugin embedding provider ${p.id} does not implement embed`);
+          if (embedFn) {
+            const result = await embedFn({
+              text,
+              model: options.model,
+              apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
+              baseUrl: options.remote?.baseUrl,
+              headers: options.remote?.headers,
+              timeoutMs: getEmbeddingTimeout(options),
+            });
+            return result.embedding;
           }
-          const result = await embedFn({
-            text,
-            model: options.model,
-            apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
-            baseUrl: options.remote?.baseUrl,
-            headers: options.remote?.headers,
-            timeoutMs: getEmbeddingTimeout(options),
-          });
-          return result.embedding;
+          if (embedBatchFn) {
+            const result = await embedBatchFn({
+              texts: [text],
+              model: options.model,
+              apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
+              baseUrl: options.remote?.baseUrl,
+              headers: options.remote?.headers,
+              timeoutMs: getEmbeddingTimeout(options),
+            });
+            return result.embeddings[0];
+          }
+          throw new Error(
+            `Plugin embedding provider ${p.id} does not implement embed or embedBatch`,
+          );
         },
         embedBatch: async (texts: string[]) => {
-          if (!embedBatchFn) {
-            const results = await Promise.all(
-              texts.map(async (text) => {
-                if (!embedFn) {
-                  throw new Error(`Plugin embedding provider ${p.id} does not implement embed`);
-                }
-                const result = await embedFn({
-                  text,
-                  model: options.model,
-                  apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
-                  baseUrl: options.remote?.baseUrl,
-                  headers: options.remote?.headers,
-                  timeoutMs: getEmbeddingTimeout(options),
-                });
-                return result.embedding;
-              }),
-            );
-            return results;
+          if (embedBatchFn) {
+            const result = await embedBatchFn({
+              texts,
+              model: options.model,
+              apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
+              baseUrl: options.remote?.baseUrl,
+              headers: options.remote?.headers,
+              timeoutMs: getEmbeddingTimeout(options),
+            });
+            return result.embeddings;
           }
-          const result = await embedBatchFn({
-            texts,
-            model: options.model,
-            apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
-            baseUrl: options.remote?.baseUrl,
-            headers: options.remote?.headers,
-            timeoutMs: getEmbeddingTimeout(options),
-          });
-          return result.embeddings;
+          if (!embedFn) {
+            throw new Error(
+              `Plugin embedding provider ${p.id} does not implement embed or embedBatch`,
+            );
+          }
+          const results = await Promise.all(
+            texts.map(async (text) => {
+              const result = await embedFn({
+                text,
+                model: options.model,
+                apiKey: typeof options.remote?.apiKey === "string" ? options.remote.apiKey : "",
+                baseUrl: options.remote?.baseUrl,
+                headers: options.remote?.headers,
+                timeoutMs: getEmbeddingTimeout(options),
+              });
+              return result.embedding;
+            }),
+          );
+          return results;
         },
       };
     },
