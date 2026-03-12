@@ -6,6 +6,7 @@ import {
 import { buildSystemRunApprovalBinding } from "../../infra/system-run-approval-binding.js";
 import { resolveSystemRunApprovalRequestContext } from "../../infra/system-run-approval-context.js";
 import type { ExecApprovalManager } from "../exec-approval-manager.js";
+import { GATEWAY_CLIENT_MODES } from "../protocol/client-info.js";
 import {
   ErrorCodes,
   errorShape,
@@ -19,9 +20,14 @@ export function createExecApprovalHandlers(
   manager: ExecApprovalManager,
   opts?: { forwarder?: ExecApprovalForwarder },
 ): GatewayRequestHandlers {
-  const hasApprovalClients = (context: { hasExecApprovalClients?: () => boolean }) => {
+  const hasApprovalClients = (
+    context: {
+      hasExecApprovalClients?: (params?: { excludeConnIds?: ReadonlySet<string> }) => boolean;
+    },
+    opts?: { excludeConnIds?: ReadonlySet<string> },
+  ) => {
     if (typeof context.hasExecApprovalClients === "function") {
-      return context.hasExecApprovalClients();
+      return context.hasExecApprovalClients(opts);
     }
     // Fail closed when no operator-scope probe is available.
     return false;
@@ -192,7 +198,12 @@ export function createExecApprovalHandlers(
         }
       }
 
-      if (!hasApprovalClients(context) && !forwardedToTargets) {
+      const requesterConnId =
+        client?.connect?.client?.mode === GATEWAY_CLIENT_MODES.BACKEND ? client?.connId : null;
+      const approverClientsAvailable = hasApprovalClients(context, {
+        excludeConnIds: requesterConnId ? new Set([requesterConnId]) : undefined,
+      });
+      if (!approverClientsAvailable && !forwardedToTargets) {
         manager.expire(record.id, "auto-expire:no-approver-clients");
       }
 
