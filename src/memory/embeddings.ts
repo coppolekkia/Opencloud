@@ -209,7 +209,7 @@ function getPluginEmbeddingProvidersSync(
       const normalizedId = normalizeProviderId(p.id);
       return {
         id: normalizedId,
-        model: p.id,
+        model: options.model,
         embedQuery: async (text: string) => {
           if (embedFn) {
             const result = await embedFn({
