@@ -4,6 +4,7 @@ import type { SessionEntry } from "../../config/sessions.js";
 import { normalizeAccountId } from "../../utils/account-id.js";
 import {
   INTERNAL_MESSAGE_CHANNEL,
+  RESERVED_CHANNEL_IDS,
   isDeliverableMessageChannel,
   isGatewayMessageChannel,
   normalizeMessageChannel,
@@ -87,6 +88,17 @@ export function resolveAgentDeliveryPlan(params: {
   });
 
   const resolvedChannel = (() => {
+    // Internal sentinels must never resolve to a deliverable channel. Keep
+    // them on the internal/webchat path here so non-delivery flows stay
+    // internal; callers that request real delivery must reject sentinels
+    // before reaching this planner.
+    if (
+      requestedChannel &&
+      RESERVED_CHANNEL_IDS.has(requestedChannel.toLowerCase()) &&
+      requestedChannel !== INTERNAL_MESSAGE_CHANNEL
+    ) {
+      return INTERNAL_MESSAGE_CHANNEL;
+    }
     if (requestedChannel === INTERNAL_MESSAGE_CHANNEL) {
       return INTERNAL_MESSAGE_CHANNEL;
     }
