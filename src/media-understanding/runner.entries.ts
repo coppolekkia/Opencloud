@@ -583,50 +583,27 @@ export async function runProviderEntry(params: {
 
     let audioResult: { text: string; model?: string };
 
-    if (isPluginProvider && provider.transcribeAudio) {
-      const pluginTranscribeAudio = provider.transcribeAudio;
-      audioResult = await executeWithApiKeyRotation({
-        provider: providerId,
-        apiKeys,
-        execute: async (apiKey) =>
-          pluginTranscribeAudio({
-            buffer: media.buffer,
-            fileName: media.fileName,
-            mime: media.mime,
-            apiKey,
-            baseUrl,
-            headers,
-            model,
-            language:
-              entry.language ?? params.config?.language ?? cfg.tools?.media?.audio?.language,
-            prompt,
-            query: providerQuery,
-            timeoutMs,
-            fetchFn,
-          }),
-      });
-    } else {
-      audioResult = await executeWithApiKeyRotation({
-        provider: providerId,
-        apiKeys,
-        execute: async (apiKey) =>
-          transcribeAudio({
-            buffer: media.buffer,
-            fileName: media.fileName,
-            mime: media.mime,
-            apiKey,
-            baseUrl,
-            headers,
-            model,
-            language:
-              entry.language ?? params.config?.language ?? cfg.tools?.media?.audio?.language,
-            prompt,
-            query: providerQuery,
-            timeoutMs,
-            fetchFn,
-          }),
-      });
-    }
+    const usePlugin = isPluginProvider && provider.transcribeAudio;
+    const transcribeFn = usePlugin ? provider.transcribeAudio : transcribeAudio;
+    audioResult = await executeWithApiKeyRotation({
+      provider: providerId,
+      apiKeys,
+      execute: async (apiKey) =>
+        transcribeFn({
+          buffer: media.buffer,
+          fileName: media.fileName,
+          mime: media.mime,
+          apiKey,
+          baseUrl,
+          headers,
+          model,
+          language: entry.language ?? params.config?.language ?? cfg.tools?.media?.audio?.language,
+          prompt,
+          query: providerQuery,
+          timeoutMs,
+          fetchFn,
+        }),
+    });
     return {
       kind: "audio.transcription",
       attachmentIndex: params.attachmentIndex,
@@ -672,44 +649,25 @@ export async function runProviderEntry(params: {
 
   let videoResult: { text: string; model?: string };
 
-  if (isPluginProvider && provider.describeVideo) {
-    const pluginDescribeVideo = provider.describeVideo;
-    videoResult = await executeWithApiKeyRotation({
-      provider: providerId,
-      apiKeys,
-      execute: (apiKey) =>
-        pluginDescribeVideo({
-          buffer: media.buffer,
-          fileName: media.fileName,
-          mime: media.mime,
-          apiKey,
-          baseUrl,
-          headers,
-          model: entry.model,
-          prompt,
-          timeoutMs,
-          fetchFn,
-        }),
-    });
-  } else {
-    videoResult = await executeWithApiKeyRotation({
-      provider: providerId,
-      apiKeys,
-      execute: (apiKey) =>
-        describeVideo({
-          buffer: media.buffer,
-          fileName: media.fileName,
-          mime: media.mime,
-          apiKey,
-          baseUrl,
-          headers,
-          model: entry.model,
-          prompt,
-          timeoutMs,
-          fetchFn,
-        }),
-    });
-  }
+  const usePlugin = isPluginProvider && provider.describeVideo;
+  const describeVideoFn = usePlugin ? provider.describeVideo : describeVideo;
+  videoResult = await executeWithApiKeyRotation({
+    provider: providerId,
+    apiKeys,
+    execute: (apiKey) =>
+      describeVideoFn({
+        buffer: media.buffer,
+        fileName: media.fileName,
+        mime: media.mime,
+        apiKey,
+        baseUrl,
+        headers,
+        model: entry.model,
+        prompt,
+        timeoutMs,
+        fetchFn,
+      }),
+  });
   return {
     kind: "video.description",
     attachmentIndex: params.attachmentIndex,
