@@ -149,6 +149,22 @@ describe("resolveProxyFetchFromEnv", () => {
     expect(envAgentSpy).not.toHaveBeenCalled();
   });
 
+  it("keeps proxy fetch when wildcard no_proxy only matches a different port", () => {
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.test:8080");
+    vi.stubEnv("NO_PROXY", "*:8080");
+
+    expect(resolveProxyFetchFromEnv("https://example.com:443/v1/models")).toBeDefined();
+    expect(envAgentSpy).toHaveBeenCalled();
+  });
+
+  it("returns undefined when wildcard no_proxy matches the target port", () => {
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.test:8080");
+    vi.stubEnv("NO_PROXY", "*:8080");
+
+    expect(resolveProxyFetchFromEnv("http://example.com:8080/health")).toBeUndefined();
+    expect(envAgentSpy).not.toHaveBeenCalled();
+  });
+
   it("returns proxy fetch using EnvHttpProxyAgent when HTTPS_PROXY is set", async () => {
     vi.stubEnv("HTTP_PROXY", "");
     vi.stubEnv("HTTPS_PROXY", "http://proxy.test:8080");
