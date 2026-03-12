@@ -8,6 +8,7 @@ Docs: https://docs.openclaw.ai
 
 - Agents/subagents: add `sessions_yield` so orchestrators can end the current turn immediately, skip queued tool work, and carry a hidden follow-up payload into the next session turn. (#36537) thanks @jriff
 - Docs/Kubernetes: Add a starter K8s install path with raw manifests, Kind setup, and deployment docs. Thanks @sallyom @dzianisv @egkristi
+- Gateway/Control UI: add a Russian (`ru-RU`) locale pack for the Control UI and auto-detect Russian browser locales in the dashboard language picker. Thanks @vitalcc55.
 
 ### Fixes
 
