@@ -1220,12 +1220,22 @@ export function createDiscordNativeCommand(params: {
                   ? (lateError.stack ?? lateError.message)
                   : String(lateError);
               log.error(`discord slash compact failed after timeout: ${message}`);
-              await safeDiscordInteractionCall("compact late failure follow-up", () =>
-                interaction.followUp({
-                  content: "⚠️ /compact failed after starting. Please try again or check logs.",
-                  ephemeral: true,
-                }),
-              );
+              try {
+                await safeDiscordInteractionCall("compact late failure follow-up", () =>
+                  interaction.followUp({
+                    content: "⚠️ /compact failed after starting. Please try again or check logs.",
+                    ephemeral: true,
+                  }),
+                );
+              } catch (followUpError) {
+                const followUpMessage =
+                  followUpError instanceof Error
+                    ? (followUpError.stack ?? followUpError.message)
+                    : String(followUpError);
+                log.error(
+                  `discord slash compact late failure notifier failed: ${followUpMessage}`,
+                );
+              }
             });
             await safeDiscordInteractionCall("compact timeout follow-up", () =>
               interaction.followUp({
