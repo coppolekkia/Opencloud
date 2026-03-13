@@ -330,12 +330,7 @@ export async function createEmbeddingProvider(
     const pluginProviderKeys = Object.keys(pluginProviders);
     if (pluginProviderKeys.length > 0) {
       const firstPlugin = pluginProviders[pluginProviderKeys[0]];
-      try {
-        await firstPlugin.embedQuery("health check");
-        return { provider: firstPlugin, requestedProvider };
-      } catch {
-        // Continue to built-in providers if plugin fails
-      }
+      return { provider: firstPlugin, requestedProvider };
     }
 
     const missingKeyErrors: string[] = [];
