@@ -1,4 +1,4 @@
-export type CliLocale = "en" | "zh-CN";
+import type { CliLocale } from "../config/types.cli.js";
 
 type CliMessageKey =
   | "wizard.setupCancelled"
@@ -12,6 +12,7 @@ type CliMessageKey =
   | "wizard.modeManualHint"
   | "wizard.quickstartTitle"
   | "wizard.quickstartSwitchToManual"
+  | "wizard.invalidConfigTitle"
   | "wizard.configInvalidOutro"
   | "wizard.existingConfigDetectedTitle"
   | "wizard.configIssuesTitle"
@@ -56,6 +57,7 @@ const EN_MESSAGES: CliMessages = {
   "wizard.quickstartTitle": "QuickStart",
   "wizard.quickstartSwitchToManual":
     "QuickStart only supports local gateways. Switching to Manual mode.",
+  "wizard.invalidConfigTitle": "Invalid config",
   "wizard.configInvalidOutro":
     "Config invalid. Run `{doctorCommand}` to repair it, then re-run onboarding.",
   "wizard.existingConfigDetectedTitle": "Existing config detected",
@@ -96,6 +98,7 @@ const ZH_CN_MESSAGES: CliMessages = {
   "wizard.modeManualHint": "配置端口、网络、Tailscale 与认证选项。",
   "wizard.quickstartTitle": "快速开始",
   "wizard.quickstartSwitchToManual": "快速开始仅支持本地网关，已切换到手动模式。",
+  "wizard.invalidConfigTitle": "配置无效",
   "wizard.configInvalidOutro": "配置文件无效。请先运行 `{doctorCommand}` 修复，再重新执行初始化。",
   "wizard.existingConfigDetectedTitle": "检测到已有配置",
   "wizard.configIssuesTitle": "配置问题",

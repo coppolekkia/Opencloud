@@ -13,7 +13,7 @@ import {
   writeConfigFile,
 } from "../config/config.js";
 import { normalizeSecretInputString } from "../config/types.secrets.js";
-import { cliT } from "../i18n/cli.js";
+import { cliT, resolveCliLocale } from "../i18n/cli.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { defaultRuntime } from "../runtime.js";
 import { resolveUserPath } from "../utils.js";
@@ -51,13 +51,19 @@ async function promptCliLocaleSelection(params: {
     return undefined;
   }
 
+  const langDetected = resolveCliLocale({ LANG: process.env.LANG });
+  if (langDetected === "zh-CN") {
+    process.env.OPENCLAW_LOCALE = langDetected;
+    return langDetected;
+  }
+
   const localeRaw = await params.prompter.select({
     message: "Language / 语言",
     options: [
       { value: "en", label: "English", hint: "Default" },
       { value: "zh-CN", label: "简体中文", hint: "推荐" },
     ],
-    initialValue: "en",
+    initialValue: langDetected,
   });
   const locale = normalizeCliLocale(String(localeRaw)) ?? "en";
   process.env.OPENCLAW_LOCALE = locale;
@@ -123,7 +129,10 @@ export async function runOnboardingWizard(
   let baseConfig: OpenClawConfig = snapshot.valid ? snapshot.config : {};
 
   if (snapshot.exists && !snapshot.valid) {
-    await prompter.note(onboardHelpers.summarizeExistingConfig(baseConfig), "Invalid config");
+    await prompter.note(
+      onboardHelpers.summarizeExistingConfig(baseConfig),
+      cliT("wizard.invalidConfigTitle", process.env),
+    );
     if (snapshot.issues.length > 0) {
       await prompter.note(
         [
@@ -144,15 +153,19 @@ export async function runOnboardingWizard(
   }
 
   const selectedLocale = await promptCliLocaleSelection({ prompter, baseConfig });
-  if (selectedLocale) {
-    baseConfig = {
-      ...baseConfig,
+  const applySelectedLocale = (config: OpenClawConfig): OpenClawConfig => {
+    if (!selectedLocale) {
+      return config;
+    }
+    return {
+      ...config,
       cli: {
-        ...baseConfig.cli,
+        ...config.cli,
         locale: selectedLocale,
       },
     };
-  }
+  };
+  baseConfig = applySelectedLocale(baseConfig);
 
   const t = (key: Parameters<typeof cliT>[0]) => cliT(key, process.env);
   onboardHelpers.printWizardHeader(runtime);
@@ -227,7 +240,7 @@ export async function runOnboardingWizard(
         ],
       })) as ResetScope;
       await onboardHelpers.handleReset(resetScope, resolveUserPath(workspaceDefault), runtime);
-      baseConfig = {};
+      baseConfig = applySelectedLocale({});
     }
   }
 
@@ -407,6 +420,7 @@ export async function runOnboardingWizard(
     let nextConfig = await promptRemoteGatewayConfig(baseConfig, prompter, {
       secretInputMode: opts.secretInputMode,
     });
+    nextConfig = applySelectedLocale(nextConfig);
     nextConfig = onboardHelpers.applyWizardMetadata(nextConfig, { command: "onboard", mode });
     await writeConfigFile(nextConfig);
     logConfigUpdated(runtime);
@@ -426,7 +440,9 @@ export async function runOnboardingWizard(
   const workspaceDir = resolveUserPath(workspaceInput.trim() || onboardHelpers.DEFAULT_WORKSPACE);
 
   const { applyOnboardingLocalWorkspaceConfig } = await import("../commands/onboard-config.js");
-  let nextConfig: OpenClawConfig = applyOnboardingLocalWorkspaceConfig(baseConfig, workspaceDir);
+  let nextConfig: OpenClawConfig = applySelectedLocale(
+    applyOnboardingLocalWorkspaceConfig(baseConfig, workspaceDir),
+  );
 
   const { ensureAuthProfileStore } = await import("../agents/auth-profiles.js");
   const { promptAuthChoiceGrouped } = await import("../commands/auth-choice-prompt.js");
@@ -524,6 +540,7 @@ export async function runOnboardingWizard(
     });
   }
 
+  nextConfig = applySelectedLocale(nextConfig);
   await writeConfigFile(nextConfig);
   const { logConfigUpdated } = await import("../config/logging.js");
   logConfigUpdated(runtime);
@@ -542,6 +559,7 @@ export async function runOnboardingWizard(
   const { setupInternalHooks } = await import("../commands/onboard-hooks.js");
   nextConfig = await setupInternalHooks(nextConfig, runtime, prompter);
 
+  nextConfig = applySelectedLocale(nextConfig);
   nextConfig = onboardHelpers.applyWizardMetadata(nextConfig, { command: "onboard", mode });
   await writeConfigFile(nextConfig);
 
