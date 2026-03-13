@@ -1214,7 +1214,19 @@ export function createDiscordNativeCommand(params: {
           await withTimeout(dispatchPromise, DISCORD_LONG_RUNNING_COMMAND_TIMEOUT_MS);
         } catch (error) {
           if (error instanceof Error && error.message === "timeout") {
-            dispatchPromise.catch(() => {});
+            void dispatchPromise.catch(async (lateError) => {
+              const message =
+                lateError instanceof Error
+                  ? (lateError.stack ?? lateError.message)
+                  : String(lateError);
+              log.error(`discord slash compact failed after timeout: ${message}`);
+              await safeDiscordInteractionCall("compact late failure follow-up", () =>
+                interaction.followUp({
+                  content: "⚠️ /compact failed after starting. Please try again or check logs.",
+                  ephemeral: true,
+                }),
+              );
+            });
             await safeDiscordInteractionCall("compact timeout follow-up", () =>
               interaction.followUp({
                 content:
