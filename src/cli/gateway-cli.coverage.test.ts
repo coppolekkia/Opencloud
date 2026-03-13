@@ -8,11 +8,42 @@ type DiscoveredBeacon = Awaited<
   ReturnType<typeof import("../infra/bonjour-discovery.js").discoverGatewayBeacons>
 >[number];
 
+const mockConfigState = vi.hoisted(() => ({
+  config: {
+    gateway: {
+      mode: "local",
+    },
+  } as ReturnType<typeof import("../config/config.js").loadConfig>,
+}));
+
 const callGateway = vi.fn<(opts: unknown) => Promise<{ ok: true }>>(async () => ({ ok: true }));
 const startGatewayServer = vi.fn<
   (port: number, opts?: unknown) => Promise<{ close: () => Promise<void> }>
 >(async () => ({
   close: vi.fn(async () => {}),
+}));
+const probeGateway = vi.fn<
+  (opts: unknown) => Promise<{
+    ok: boolean;
+    url: string;
+    connectLatencyMs: number | null;
+    error: string | null;
+    close: null;
+    health: unknown;
+    status: unknown;
+    presence: null;
+    configSnapshot: unknown;
+  }>
+>(async (opts) => ({
+  ok: false,
+  url: String((opts as { url?: string }).url ?? "ws://127.0.0.1:18789"),
+  connectLatencyMs: null,
+  error: "timeout",
+  close: null,
+  health: null,
+  status: null,
+  presence: null,
+  configSnapshot: null,
 }));
 const setVerbose = vi.fn();
 const forceFreePortAndWait = vi.fn<
@@ -45,6 +76,10 @@ vi.mock("../gateway/server.js", () => ({
   startGatewayServer: (port: number, opts?: unknown) => startGatewayServer(port, opts),
 }));
 
+vi.mock("../gateway/probe.js", () => ({
+  probeGateway: (opts: unknown) => probeGateway(opts),
+}));
+
 vi.mock("../globals.js", () => ({
   info: (msg: string) => msg,
   isVerbose: () => false,
@@ -54,6 +89,18 @@ vi.mock("../globals.js", () => ({
 vi.mock("../runtime.js", () => ({
   defaultRuntime,
 }));
+
+vi.mock("../config/config.js", async () => {
+  const actual = await vi.importActual<typeof import("../config/config.js")>("../config/config.js");
+  return {
+    ...actual,
+    loadConfig: () => mockConfigState.config,
+    readConfigFileSnapshot: async () => ({
+      exists: true,
+      parsed: mockConfigState.config,
+    }),
+  };
+});
 
 vi.mock("./ports.js", () => ({
   forceFreePortAndWait: (port: number) => forceFreePortAndWait(port),
@@ -114,8 +161,15 @@ async function expectGatewayExit(args: string[]) {
 describe("gateway-cli coverage", () => {
   beforeEach(() => {
     gatewayProgram = createGatewayProgram();
+    delete process.env.OPENCLAW_ALLOW_INSECURE_PRIVATE_WS;
+    mockConfigState.config = {
+      gateway: {
+        mode: "local",
+      },
+    };
     inspectPortUsage.mockClear();
     formatPortDiagnostics.mockClear();
+    probeGateway.mockClear();
   });
 
   it("registers call/health commands and routes to callGateway", async () => {
@@ -234,6 +288,181 @@ describe("gateway-cli coverage", () => {
     expect(startGatewayServer).toHaveBeenCalled();
     expect(runtimeErrors.join("\n")).toContain("Gateway failed to start:");
     expect(runtimeErrors.join("\n")).toContain("gateway stop");
+  });
+
+  it("probes the bind-aware TLS URL with auth before exiting 0 on port conflict", async () => {
+    resetRuntimeCapture();
+    mockConfigState.config = {
+      gateway: {
+        mode: "local",
+        bind: "custom",
+        customBindHost: "10.0.0.5",
+        tls: { enabled: true },
+      },
+    };
+    startGatewayServer.mockRejectedValueOnce(
+      new GatewayLockError("another gateway instance is already listening", {
+        code: "EADDRINUSE",
+      }),
+    );
+    probeGateway.mockResolvedValueOnce({
+      ok: true,
+      url: "wss://10.0.0.5:18789",
+      connectLatencyMs: 5,
+      error: null,
+      close: null,
+      health: { ok: true },
+      status: { ok: true },
+      presence: null,
+      configSnapshot: { ok: true },
+    });
+
+    await expect(
+      runGatewayCommand(["gateway", "--token", "test-token", "--allow-unconfigured"]),
+    ).rejects.toThrow("__exit__:0");
+
+    expect(probeGateway).toHaveBeenCalledWith({
+      url: "wss://10.0.0.5:18789",
+      auth: { token: "test-token", password: undefined },
+      timeoutMs: 3000,
+    });
+    expect(runtimeLogs.join("\n")).toContain("existing listener is healthy");
+    expect(runtimeErrors).toEqual([]);
+  });
+
+  it("falls back to loopback as a secondary probe target when the primary bind URL fails", async () => {
+    resetRuntimeCapture();
+    mockConfigState.config = {
+      gateway: {
+        mode: "local",
+        bind: "custom",
+        customBindHost: "10.0.0.5",
+        tls: { enabled: true },
+      },
+    };
+    startGatewayServer.mockRejectedValueOnce(
+      new GatewayLockError("another gateway instance is already listening", {
+        code: "EADDRINUSE",
+      }),
+    );
+    probeGateway
+      .mockResolvedValueOnce({
+        ok: false,
+        url: "wss://10.0.0.5:18789",
+        connectLatencyMs: null,
+        error: "timeout",
+        close: null,
+        health: null,
+        status: null,
+        presence: null,
+        configSnapshot: null,
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        url: "wss://127.0.0.1:18789",
+        connectLatencyMs: 6,
+        error: null,
+        close: null,
+        health: { ok: true },
+        status: { ok: true },
+        presence: null,
+        configSnapshot: { ok: true },
+      });
+
+    await expect(
+      runGatewayCommand(["gateway", "--token", "test-token", "--allow-unconfigured"]),
+    ).rejects.toThrow("__exit__:0");
+
+    expect(probeGateway).toHaveBeenNthCalledWith(1, {
+      url: "wss://10.0.0.5:18789",
+      auth: { token: "test-token", password: undefined },
+      timeoutMs: 3000,
+    });
+    expect(probeGateway).toHaveBeenNthCalledWith(2, {
+      url: "wss://127.0.0.1:18789",
+      auth: { token: "test-token", password: undefined },
+      timeoutMs: 3000,
+    });
+  });
+
+  it("skips non-loopback plaintext probe URLs that GatewayClient would reject", async () => {
+    resetRuntimeCapture();
+    mockConfigState.config = {
+      gateway: {
+        mode: "local",
+        bind: "custom",
+        customBindHost: "10.0.0.5",
+        tls: { enabled: false },
+      },
+    };
+    startGatewayServer.mockRejectedValueOnce(
+      new GatewayLockError("another gateway instance is already listening", {
+        code: "EADDRINUSE",
+      }),
+    );
+    probeGateway.mockResolvedValueOnce({
+      ok: true,
+      url: "ws://127.0.0.1:18789",
+      connectLatencyMs: 6,
+      error: null,
+      close: null,
+      health: { ok: true },
+      status: { ok: true },
+      presence: null,
+      configSnapshot: { ok: true },
+    });
+
+    await expect(
+      runGatewayCommand(["gateway", "--token", "test-token", "--allow-unconfigured"]),
+    ).rejects.toThrow("__exit__:0");
+
+    expect(probeGateway).toHaveBeenCalledTimes(1);
+    expect(probeGateway).toHaveBeenCalledWith({
+      url: "ws://127.0.0.1:18789",
+      auth: { token: "test-token", password: undefined },
+      timeoutMs: 3000,
+    });
+  });
+
+  it("includes private plaintext probe URLs only with the break-glass override", async () => {
+    await withEnvOverride({ OPENCLAW_ALLOW_INSECURE_PRIVATE_WS: "1" }, async () => {
+      resetRuntimeCapture();
+      mockConfigState.config = {
+        gateway: {
+          mode: "local",
+          bind: "custom",
+          customBindHost: "10.0.0.5",
+          tls: { enabled: false },
+        },
+      };
+      startGatewayServer.mockRejectedValueOnce(
+        new GatewayLockError("another gateway instance is already listening", {
+          code: "EADDRINUSE",
+        }),
+      );
+      probeGateway.mockResolvedValueOnce({
+        ok: true,
+        url: "ws://10.0.0.5:18789",
+        connectLatencyMs: 5,
+        error: null,
+        close: null,
+        health: { ok: true },
+        status: { ok: true },
+        presence: null,
+        configSnapshot: { ok: true },
+      });
+
+      await expect(
+        runGatewayCommand(["gateway", "--token", "test-token", "--allow-unconfigured"]),
+      ).rejects.toThrow("__exit__:0");
+
+      expect(probeGateway).toHaveBeenCalledTimes(1);
+      expect(probeGateway).toHaveBeenCalledWith({
+        url: "ws://10.0.0.5:18789",
+        auth: { token: "test-token", password: undefined },
+        timeoutMs: 3000,
+      });
+    });
   });
 
   it("uses env/config port when --port is omitted", async () => {
