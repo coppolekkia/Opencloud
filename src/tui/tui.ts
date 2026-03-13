@@ -292,15 +292,22 @@ export function stopTuiSafely(stop: () => void): void {
   }
 }
 
-type CtrlCAction = "clear" | "warn" | "exit";
+type CtrlCAction = "abort" | "clear" | "warn" | "exit";
 
 export function resolveCtrlCAction(params: {
   hasInput: boolean;
+  hasActiveRun?: boolean;
   now: number;
   lastCtrlCAt: number;
   exitWindowMs?: number;
 }): { action: CtrlCAction; nextLastCtrlCAt: number } {
   const exitWindowMs = Math.max(1, Math.floor(params.exitWindowMs ?? 1000));
+  if (params.hasActiveRun) {
+    return {
+      action: "abort",
+      nextLastCtrlCAt: 0,
+    };
+  }
   if (params.hasInput) {
     return {
       action: "clear",
@@ -875,10 +882,15 @@ export async function runTui(opts: TuiOptions) {
     const now = Date.now();
     const decision = resolveCtrlCAction({
       hasInput: editor.getText().trim().length > 0,
+      hasActiveRun: Boolean(activeChatRunId),
       now,
       lastCtrlCAt,
     });
     lastCtrlCAt = decision.nextLastCtrlCAt;
+    if (decision.action === "abort") {
+      void abortActive();
+      return;
+    }
     if (decision.action === "clear") {
       editor.setText("");
       setActivityStatus("cleared input; press ctrl+c again to exit");
