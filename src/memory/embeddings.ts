@@ -3,6 +3,7 @@ import type { Llama, LlamaEmbeddingContext, LlamaModel } from "node-llama-cpp";
 import type { OpenClawConfig } from "../config/config.js";
 import type { SecretInput } from "../config/types.secrets.js";
 import { formatErrorMessage } from "../infra/errors.js";
+import { resolveProxyFetchFromEnv } from "../infra/net/proxy-fetch.js";
 import { resolveUserPath } from "../utils.js";
 import type { EmbeddingInput } from "./embedding-inputs.js";
 import { sanitizeAndNormalizeEmbedding } from "./embedding-vectors.js";
@@ -179,6 +180,7 @@ function getEmbeddingTimeout(options: EmbeddingProviderOptions): number {
 function getPluginEmbeddingProvidersSync(
   options: EmbeddingProviderOptions,
 ): Record<string, EmbeddingProvider> {
+  const fetchFn = resolveProxyFetchFromEnv();
   const providers = getPluginProvidersByCapability(
     mapEmbeddingCapability,
     (p: PluginProviderEntry) => {
@@ -190,6 +192,7 @@ function getPluginEmbeddingProvidersSync(
             baseUrl?: string;
             headers?: Record<string, string>;
             timeoutMs: number;
+            fetchFn?: typeof fetch;
           }) => Promise<{ embedding: number[] }>)
         | undefined;
       const embedBatchFn = p.embedBatch as
@@ -200,6 +203,7 @@ function getPluginEmbeddingProvidersSync(
             baseUrl?: string;
             headers?: Record<string, string>;
             timeoutMs: number;
+            fetchFn?: typeof fetch;
           }) => Promise<{ embeddings: number[][] }>)
         | undefined;
 
@@ -219,6 +223,7 @@ function getPluginEmbeddingProvidersSync(
               baseUrl: options.remote?.baseUrl,
               headers: options.remote?.headers,
               timeoutMs: getEmbeddingTimeout(options),
+              fetchFn,
             });
             return result.embedding;
           }
@@ -230,6 +235,7 @@ function getPluginEmbeddingProvidersSync(
               baseUrl: options.remote?.baseUrl,
               headers: options.remote?.headers,
               timeoutMs: getEmbeddingTimeout(options),
+              fetchFn,
             });
             return result.embeddings[0];
           }
@@ -246,6 +252,7 @@ function getPluginEmbeddingProvidersSync(
               baseUrl: options.remote?.baseUrl,
               headers: options.remote?.headers,
               timeoutMs: getEmbeddingTimeout(options),
+              fetchFn,
             });
             return result.embeddings;
           }
@@ -263,6 +270,7 @@ function getPluginEmbeddingProvidersSync(
                 baseUrl: options.remote?.baseUrl,
                 headers: options.remote?.headers,
                 timeoutMs: getEmbeddingTimeout(options),
+                fetchFn,
               });
               return result.embedding;
             }),
