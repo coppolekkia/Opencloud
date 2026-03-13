@@ -274,6 +274,32 @@ describe("resolveTranscriptPolicy", () => {
       expect(policy.preserveSignatures).toBe(true);
     });
 
+    it("respects provider opt-outs even when history has signed thinking blocks", () => {
+      const messages = [
+        { role: "user", content: "hello" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "thinking",
+              thinking: "Let me think...",
+              thinkingSignature: "EvEICkYICxgCKkAzskjLD0odKeC/D5...",
+            },
+            { type: "text", text: "response" },
+          ],
+        },
+      ];
+
+      const policy = resolveTranscriptPolicy({
+        modelApi: "anthropic-messages",
+        provider: "kimi-coding",
+        modelId: "k2p5",
+        messages,
+      });
+
+      expect(policy.preserveSignatures).toBe(false);
+    });
+
     it("continues scanning past newer assistant messages without array content", () => {
       const messages = [
         { role: "user", content: "hello" },

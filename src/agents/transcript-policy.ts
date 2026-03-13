@@ -145,8 +145,9 @@ export function resolveTranscriptPolicy(params: {
     toolCallIdMode,
     repairToolUseResultPairing,
     preserveSignatures:
-      (isAnthropic && preservesAnthropicThinkingSignatures(provider)) ||
-      historyHasSignedThinkingBlocks(params.messages),
+      preservesAnthropicThinkingSignatures(provider) &&
+      ((isAnthropic && preservesAnthropicThinkingSignatures(provider)) ||
+        historyHasSignedThinkingBlocks(params.messages)),
     sanitizeThoughtSignatures: isOpenAi ? undefined : sanitizeThoughtSignatures,
     sanitizeThinkingSignatures: false,
     dropThinkingBlocks,
