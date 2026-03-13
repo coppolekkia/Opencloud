@@ -44,6 +44,7 @@ import {
   formatAssistantErrorText,
   isAuthAssistantError,
   isBillingAssistantError,
+  isCloudflareOrHtmlErrorPage,
   isCompactionFailureError,
   isLikelyContextOverflowError,
   isFailoverAssistantError,
@@ -92,6 +93,13 @@ const OVERLOAD_FAILOVER_BACKOFF_POLICY: BackoffPolicy = {
   factor: 2,
   jitter: 0.2,
 };
+const TRANSIENT_TRANSPORT_RETRY_BACKOFF_POLICY: BackoffPolicy = {
+  initialMs: 500,
+  maxMs: 4_000,
+  factor: 2,
+  jitter: 0.2,
+};
+const MAX_TRANSIENT_TRANSPORT_RETRIES = 4;
 
 // Avoid Anthropic's refusal test token poisoning session transcripts.
 const ANTHROPIC_MAGIC_STRING_TRIGGER_REFUSAL = "ANTHROPIC_MAGIC_STRING_TRIGGER_REFUSAL";
@@ -749,6 +757,7 @@ export async function runEmbeddedPiAgent(
       let autoCompactionCount = 0;
       let runLoopIterations = 0;
       let overloadFailoverAttempts = 0;
+      let transientTransportRetryAttempts = 0;
       const maybeMarkAuthProfileFailure = async (failure: {
         profileId?: string;
         reason?: AuthProfileFailureReason | null;
@@ -1364,6 +1373,11 @@ export async function runEmbeddedPiAgent(
             resolveAuthProfileFailureReason(assistantFailoverReason);
           const cloudCodeAssistFormatError = attempt.cloudCodeAssistFormatError;
           const imageDimensionError = parseImageDimensionError(lastAssistant?.errorMessage ?? "");
+          const rawAssistantError = lastAssistant?.errorMessage?.trim() ?? "";
+          const standaloneHtmlTransientError =
+            rawAssistantError.length > 0 &&
+            isCloudflareOrHtmlErrorPage(rawAssistantError) &&
+            !/^\s*(?:http\s*)?\d{3}\b/i.test(rawAssistantError);
           // Capture the failing profile before auth-profile rotation mutates `lastProfileId`.
           const failedAssistantProfileId = lastProfileId;
           const logAssistantFailoverDecision = createFailoverDecisionLogger({
@@ -1388,6 +1402,33 @@ export async function runEmbeddedPiAgent(
             ))
           ) {
             authRetryPending = true;
+            continue;
+          }
+          if (
+            !aborted &&
+            assistantFailoverReason === "timeout" &&
+            standaloneHtmlTransientError &&
+            transientTransportRetryAttempts < MAX_TRANSIENT_TRANSPORT_RETRIES
+          ) {
+            transientTransportRetryAttempts += 1;
+            const delayMs = computeBackoff(
+              TRANSIENT_TRANSPORT_RETRY_BACKOFF_POLICY,
+              transientTransportRetryAttempts,
+            );
+            log.warn(
+              `transient provider transport failure for ${provider}/${modelId}; retrying same profile/model ` +
+                `attempt=${transientTransportRetryAttempts}/${MAX_TRANSIENT_TRANSPORT_RETRIES} delayMs=${delayMs}`,
+            );
+            try {
+              await sleepWithAbort(delayMs, params.abortSignal);
+            } catch (err) {
+              if (params.abortSignal?.aborted) {
+                const abortError = new Error("Operation aborted", { cause: err });
+                abortError.name = "AbortError";
+                throw abortError;
+              }
+              throw err;
+            }
             continue;
           }
           if (imageDimensionError && lastProfileId) {
