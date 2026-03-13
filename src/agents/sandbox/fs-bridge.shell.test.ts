@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   createSandbox,
   createSandboxFsBridge,
+  dockerExecResult,
+  getDockerArg,
   getScriptsFromCalls,
   installFsBridgeTestHarness,
   mockedExecDockerRaw,
@@ -132,6 +134,43 @@ describe("sandbox fs bridge shell compatibility", () => {
     expect(scripts.some((script) => script.includes('cat >"$1"'))).toBe(false);
     expect(scripts.some((script) => script.includes('cat >"$tmp"'))).toBe(true);
     expect(scripts.some((script) => script.includes('mv -f -- "$1" "$2"'))).toBe(true);
+  });
+
+  it("verifies sandbox temp write size before commit", async () => {
+    mockedExecDockerRaw.mockImplementation(async (args) => {
+      const script = String(args[5] ?? "");
+      if (script.includes('readlink -f -- "$cursor"')) {
+        return dockerExecResult(`${getDockerArg(args, 1)}\n`);
+      }
+      if (script.includes('stat -c "%F|%s|%Y"')) {
+        return dockerExecResult("regular file|1|2");
+      }
+      if (script.includes('cat >"$tmp"')) {
+        const error = Object.assign(new Error("write size mismatch: expected 5, got 0"), {
+          code: 1,
+          stdout: Buffer.alloc(0),
+          stderr: Buffer.from("write size mismatch: expected 5, got 0\n"),
+        });
+        throw error;
+      }
+      if (script.includes("mktemp")) {
+        return dockerExecResult("/workspace/.openclaw-write-b.txt.ABC123\n");
+      }
+      return dockerExecResult("");
+    });
+
+    const bridge = createSandboxFsBridge({ sandbox: createSandbox() });
+    await expect(bridge.writeFile({ filePath: "b.txt", data: "hello" })).rejects.toThrow(
+      /write size mismatch/i,
+    );
+
+    const scripts = getScriptsFromCalls();
+    expect(scripts.some((script) => script.includes('actual_size=$(wc -c <"$tmp"'))).toBe(true);
+    expect(scripts.some((script) => script.includes('printf >&2 "write size mismatch'))).toBe(true);
+    expect(mockedExecDockerRaw.mock.calls.some(([args]) => getDockerArg(args, 2) === "5")).toBe(
+      true,
+    );
+    expect(scripts.some((script) => script.includes('mv -f -- "$1" "$2"'))).toBe(false);
   });
 
   it("re-validates target before final rename and cleans temp file on failure", async () => {

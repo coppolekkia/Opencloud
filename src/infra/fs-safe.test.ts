@@ -300,6 +300,32 @@ describe("fs-safe", () => {
     },
   );
 
+  it("rejects when final file size does not match written payload", async () => {
+    const root = await tempDirs.make("openclaw-fs-safe-root-");
+    const targetPath = path.join(root, "nested", "out.txt");
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(targetPath, "existing-content");
+    const realRename = fs.rename.bind(fs);
+    const renameSpy = vi.spyOn(fs, "rename").mockImplementation(async (...args) => {
+      await realRename(...args);
+      await fs.truncate(String(args[1]), 0);
+    });
+    try {
+      await expect(
+        writeFileWithinRoot({
+          rootDir: root,
+          relativePath: "nested/out.txt",
+          data: "new-content",
+        }),
+      ).rejects.toMatchObject({
+        code: "path-mismatch",
+        message: expect.stringContaining("write size mismatch"),
+      });
+    } finally {
+      renameSpy.mockRestore();
+    }
+  });
+
   it("does not truncate existing target when atomic copy rename fails", async () => {
     const root = await tempDirs.make("openclaw-fs-safe-root-");
     const sourceDir = await tempDirs.make("openclaw-fs-safe-source-");

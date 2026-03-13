@@ -325,6 +325,7 @@ async function verifyAtomicWriteResult(params: {
   rootDir: string;
   targetPath: string;
   expectedStat: Stats;
+  expectedSize?: number;
 }): Promise<void> {
   const rootReal = await fs.realpath(params.rootDir);
   const rootWithSep = ensureTrailingSep(rootReal);
@@ -335,6 +336,12 @@ async function verifyAtomicWriteResult(params: {
     }
     if (!isPathInside(rootWithSep, opened.realPath)) {
       throw new SafeOpenError("outside-workspace", "file is outside workspace root");
+    }
+    if (params.expectedSize !== undefined && opened.stat.size !== params.expectedSize) {
+      throw new SafeOpenError(
+        "path-mismatch",
+        `write size mismatch: expected ${params.expectedSize}, got ${opened.stat.size}`,
+      );
     }
   } finally {
     await opened.handle.close().catch(() => {});
@@ -496,6 +503,9 @@ export async function writeFileWithinRoot(params: {
   encoding?: BufferEncoding;
   mkdir?: boolean;
 }): Promise<void> {
+  const expectedSize = Buffer.isBuffer(params.data)
+    ? params.data.length
+    : Buffer.byteLength(params.data, params.encoding ?? "utf8");
   const target = await openWritableFileWithinRoot({
     rootDir: params.rootDir,
     relativePath: params.relativePath,
@@ -521,6 +531,7 @@ export async function writeFileWithinRoot(params: {
         rootDir: params.rootDir,
         targetPath: destinationPath,
         expectedStat: writtenStat,
+        expectedSize,
       });
     } catch (err) {
       emitWriteBoundaryWarning(`post-write verification failed: ${String(err)}`);
@@ -594,6 +605,7 @@ export async function copyFileWithinRoot(params: {
         rootDir: params.rootDir,
         targetPath: destinationPath,
         expectedStat: writtenStat,
+        expectedSize: source.stat.size,
       });
     } catch (err) {
       emitWriteBoundaryWarning(`post-copy verification failed: ${String(err)}`);
