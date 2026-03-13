@@ -183,14 +183,18 @@ function resolveToolScopeContextFromSessionKey(sessionKey?: string | null): {
   if (body[0] === "subagent") {
     body = body.slice(1);
   }
-  if (body.length < 3) {
+  if (body.length < 2) {
     return {};
   }
   const kinds = new Set(["group", "channel", "direct", "dm"]);
   let channel = body[0];
   let kind = body[1];
   let rest = body.slice(2);
-  if (!kinds.has(kind) && body.length >= 4 && kinds.has(body[2])) {
+  if (kinds.has(channel)) {
+    kind = channel;
+    channel = "";
+    rest = body.slice(1);
+  } else if (!kinds.has(kind) && body.length >= 4 && kinds.has(body[2])) {
     kind = body[2];
     rest = body.slice(3);
   }
@@ -219,23 +223,26 @@ type DirectToolPolicyEntry = {
   toolsBySender?: DirectToolPolicyBySenderConfig;
 };
 
-function resolveDirectToolPolicyEntry(
+function resolveDirectToolPolicyEntries(
   entries: Record<string, DirectToolPolicyEntry> | undefined,
   directId: string,
-): DirectToolPolicyEntry | undefined {
+): {
+  direct?: DirectToolPolicyEntry;
+  wildcard?: DirectToolPolicyEntry;
+} {
   if (!entries) {
-    return undefined;
+    return {};
   }
   const direct = entries[directId];
   if (direct) {
-    return direct;
+    return { direct, wildcard: entries["*"] };
   }
   const lowered = directId.toLowerCase();
   const matchKey = Object.keys(entries).find((key) => key !== "*" && key.toLowerCase() === lowered);
   if (matchKey) {
-    return entries[matchKey];
+    return { direct: entries[matchKey], wildcard: entries["*"] };
   }
-  return entries["*"];
+  return { wildcard: entries["*"] };
 }
 
 function resolveDirectToolPolicyFromConfig(params: {
@@ -261,20 +268,36 @@ function resolveDirectToolPolicyFromConfig(params: {
     channelConfig.accounts,
     normalizeAccountId(params.accountId),
   ) as { dms?: Record<string, DirectToolPolicyEntry> } | undefined;
-  const directEntry =
-    resolveDirectToolPolicyEntry(accountEntry?.dms, params.directId) ??
-    resolveDirectToolPolicyEntry(channelConfig.dms, params.directId);
-  if (!directEntry) {
+  const scopedEntries =
+    Object.keys(accountEntry?.dms ?? {}).length > 0
+      ? resolveDirectToolPolicyEntries(accountEntry?.dms, params.directId)
+      : resolveDirectToolPolicyEntries(channelConfig.dms, params.directId);
+  const directEntry = scopedEntries.direct;
+  const wildcardEntry = scopedEntries.wildcard;
+  if (!directEntry && !wildcardEntry) {
     return undefined;
   }
   const senderPolicy = resolveToolsBySender({
-    toolsBySender: directEntry.toolsBySender,
+    toolsBySender: directEntry?.toolsBySender,
     senderId: params.senderId,
     senderName: params.senderName,
     senderUsername: params.senderUsername,
     senderE164: params.senderE164,
   });
-  return senderPolicy ?? directEntry.tools;
+  if (senderPolicy) {
+    return senderPolicy;
+  }
+  if (directEntry?.tools) {
+    return directEntry.tools;
+  }
+  const wildcardSenderPolicy = resolveToolsBySender({
+    toolsBySender: wildcardEntry?.toolsBySender,
+    senderId: params.senderId,
+    senderName: params.senderName,
+    senderUsername: params.senderUsername,
+    senderE164: params.senderE164,
+  });
+  return wildcardSenderPolicy ?? wildcardEntry?.tools;
 }
 
 function resolveProviderToolPolicy(params: {

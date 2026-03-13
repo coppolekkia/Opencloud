@@ -595,6 +595,59 @@ describe("Agent-specific tool filtering", () => {
     expect(ownerNames).toContain("exec");
   });
 
+  it("should resolve per-peer direct session keys using messageProvider", () => {
+    const cfg: OpenClawConfig = {
+      channels: {
+        feishu: {
+          dms: {
+            "ou-owner": {
+              tools: { allow: ["read", "exec"] },
+            },
+          },
+        },
+      },
+    };
+
+    const ownerTools = createOpenClawCodingTools({
+      config: cfg,
+      sessionKey: "agent:main:direct:ou-owner",
+      messageProvider: "feishu",
+      workspaceDir: "/tmp/test-feishu-direct-per-peer",
+      agentDir: "/tmp/agent-feishu-direct-per-peer",
+    });
+    const ownerNames = ownerTools.map((t) => t.name);
+    expect(ownerNames).toContain("read");
+    expect(ownerNames).toContain("exec");
+  });
+
+  it("should fall back to wildcard DM tools when a specific DM entry has no tools", () => {
+    const cfg: OpenClawConfig = {
+      channels: {
+        feishu: {
+          dms: {
+            "*": {
+              tools: { allow: ["read"] },
+            },
+            "ou-owner": {
+              historyLimit: 5,
+            },
+          },
+        },
+      },
+    };
+
+    const ownerTools = createOpenClawCodingTools({
+      config: cfg,
+      sessionKey: "agent:main:feishu:direct:ou-owner",
+      messageProvider: "feishu",
+      workspaceDir: "/tmp/test-feishu-direct-wildcard-fallback",
+      agentDir: "/tmp/agent-feishu-direct-wildcard-fallback",
+    });
+    const ownerNames = ownerTools.map((t) => t.name);
+    expect(ownerNames).toContain("read");
+    expect(ownerNames).not.toContain("exec");
+  });
+
   it("should not let default sender policy override group tools", () => {
     const cfg: OpenClawConfig = {
       channels: {
