@@ -132,6 +132,10 @@ type CompactionMessageMetrics = {
   contributors: Array<{ role: string; chars: number; tool?: string }>;
 };
 
+function hasRealConversationContent(message: AgentMessage): boolean {
+  return message.role === "user" || message.role === "assistant" || message.role === "toolResult";
+}
+
 function createCompactionDiagId(): string {
   return `cmp-${Date.now().toString(36)}-${generateSecureToken(4)}`;
 }
@@ -726,7 +730,7 @@ export async function compactEmbeddedPiSessionDirect(
             session.messages.some(hasRealConversationContent)
               ? resolveManualCompactionRetryKeepRecentTokens({
                   currentKeepRecentTokens,
-                  estimatedTokens: preMetrics.estTokens ?? tokenCountBefore,
+                  estimatedTokens: preMetrics.estTokens,
                 })
               : null;
           if (retryKeepRecentTokens !== null) {

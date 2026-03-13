@@ -1193,6 +1193,10 @@ export function createDiscordNativeCommand(params: {
           } satisfies CommandArgs)
         : undefined;
       const prompt = buildCommandTextFromArgs(commandDefinition, commandArgsWithRaw);
+      const isCompactCommand =
+        command.name === "compact" ||
+        commandDefinition.nativeName === "compact" ||
+        commandDefinition.key === "/compact";
       const dispatchPromise = dispatchDiscordCommandInteraction({
         interaction,
         prompt,
@@ -1202,18 +1206,15 @@ export function createDiscordNativeCommand(params: {
         discordConfig,
         accountId,
         sessionPrefix,
-        preferFollowUp: false,
+        preferFollowUp: isCompactCommand,
         threadBindings,
       });
-      const isCompactCommand =
-        command.name === "compact" ||
-        commandDefinition.nativeName === "compact" ||
-        commandDefinition.key === "/compact";
       if (isCompactCommand) {
         try {
           await withTimeout(dispatchPromise, DISCORD_LONG_RUNNING_COMMAND_TIMEOUT_MS);
         } catch (error) {
           if (error instanceof Error && error.message === "timeout") {
+            dispatchPromise.catch(() => {});
             await safeDiscordInteractionCall("compact timeout follow-up", () =>
               interaction.followUp({
                 content:
