@@ -70,7 +70,7 @@ function historyHasSignedThinkingBlocks(
       continue;
     }
     if (!Array.isArray(message.content)) {
-      return false;
+      continue;
     }
     return message.content.some((block: unknown) => {
       if (!block || typeof block !== "object") {

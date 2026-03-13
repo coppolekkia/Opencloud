@@ -234,7 +234,10 @@ export function sanitizeOpenAICompletionsThinkingSignatures(
       }
 
       const record = block as OpenAIThinkingBlock & Record<string, unknown>;
-      if (record.type !== "thinking" || record.thinkingSignature === undefined) {
+      if (
+        (record.type !== "thinking" && record.type !== "redacted_thinking") ||
+        record.thinkingSignature === undefined
+      ) {
         return block;
       }
 

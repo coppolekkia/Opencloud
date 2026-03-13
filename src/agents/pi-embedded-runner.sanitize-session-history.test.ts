@@ -330,6 +330,43 @@ describe("sanitizeSessionHistory", () => {
     ]);
   });
 
+  it("strips unsupported signatures from redacted_thinking blocks for openai-completions", async () => {
+    setNonGoogleModelApi();
+
+    const messages = castAgentMessages([
+      { role: "user", content: "hello" },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "redacted_thinking",
+            data: "...",
+            thinkingSignature: "EvEICkYICxgCKkAzskjLD0odKeC/D5...",
+          },
+          { type: "text", text: "hi" },
+        ],
+      },
+    ]);
+
+    const result = await sanitizeSessionHistory({
+      messages,
+      modelApi: "openai-completions",
+      provider: "openai",
+      modelId: "gpt-5.2",
+      sessionManager: mockSessionManager,
+      sessionId: TEST_SESSION_ID,
+    });
+
+    const assistant = getAssistantMessage(result);
+    expect(assistant.content).toEqual([
+      {
+        type: "redacted_thinking",
+        data: "...",
+      },
+      { type: "text", text: "hi" },
+    ]);
+  });
+
   it("preserves Anthropic thinking signatures when falling back to Gemini", async () => {
     vi.mocked(helpers.isGoogleModelApi).mockReturnValue(true);
 

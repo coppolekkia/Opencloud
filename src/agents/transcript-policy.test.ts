@@ -274,6 +274,33 @@ describe("resolveTranscriptPolicy", () => {
       expect(policy.preserveSignatures).toBe(true);
     });
 
+    it("continues scanning past newer assistant messages without array content", () => {
+      const messages = [
+        { role: "user", content: "hello" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "thinking",
+              thinking: "Let me think...",
+              thinkingSignature: "EvEICkYICxgCKkAzskjLD0odKeC/D5...",
+            },
+            { type: "text", text: "working" },
+          ],
+        },
+        { role: "assistant", content: "done" },
+      ];
+
+      const policy = resolveTranscriptPolicy({
+        modelApi: "google-generative-ai",
+        provider: "google",
+        modelId: "gemini-3-pro",
+        messages,
+      });
+
+      expect(policy.preserveSignatures).toBe(true);
+    });
+
     it("handles missing messages parameter (backward compatible)", () => {
       const policy = resolveTranscriptPolicy({
         modelApi: "google-generative-ai",
