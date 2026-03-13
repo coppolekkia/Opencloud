@@ -199,15 +199,18 @@ export async function sendPollMatrix(
 export async function sendTypingMatrix(
   roomId: string,
   typing: boolean,
-  timeoutMs?: number,
+  opts?: number | { typingTimeoutMs?: number; clientTimeoutMs?: number },
   client?: MatrixClient,
 ): Promise<void> {
+  const resolvedOpts =
+    typeof opts === "number" ? { typingTimeoutMs: opts, clientTimeoutMs: opts } : opts;
   const { client: resolved, stopOnDone } = await resolveMatrixClient({
     client,
-    timeoutMs,
+    timeoutMs: resolvedOpts?.clientTimeoutMs,
   });
   try {
-    const resolvedTimeoutMs = typeof timeoutMs === "number" ? timeoutMs : 30_000;
+    const resolvedTimeoutMs =
+      typeof resolvedOpts?.typingTimeoutMs === "number" ? resolvedOpts.typingTimeoutMs : 30_000;
     await resolved.setTyping(roomId, typing, resolvedTimeoutMs);
   } finally {
     if (stopOnDone) {
