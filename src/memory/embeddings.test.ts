@@ -225,6 +225,32 @@ describe("embedding provider remote overrides", () => {
     expect(headers["Content-Type"]).toBe("application/json");
   });
 
+  it("passes Gemini outputDimensionality when configured", async () => {
+    const fetchMock = createGeminiFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+    mockResolvedProviderKey("provider-key");
+
+    const result = await createEmbeddingProvider({
+      config: {} as never,
+      provider: "gemini",
+      remote: {
+        apiKey: "gemini-key",
+      },
+      model: "text-embedding-004",
+      outputDimensionality: 768,
+      fallback: "openai",
+    });
+
+    const provider = requireProvider(result);
+    await provider.embedQuery("hello");
+
+    const { init } = readFirstFetchRequest(fetchMock);
+    const requestBody = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    expect(requestBody).toMatchObject({
+      outputDimensionality: 768,
+    });
+  });
+
   it("fails fast when Gemini remote apiKey is an unresolved SecretRef", async () => {
     await expect(
       createEmbeddingProvider({
