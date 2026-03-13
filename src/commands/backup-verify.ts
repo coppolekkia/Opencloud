@@ -1,17 +1,21 @@
 import path from "node:path";
 import * as tar from "tar";
+import { isBlockedTarEntryType } from "../infra/archive.js";
 import type { RuntimeEnv } from "../runtime.js";
 import { resolveUserPath } from "../utils.js";
 
 const WINDOWS_ABSOLUTE_ARCHIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
+const MAX_ARCHIVE_ENTRY_COUNT = 50_000;
+const MAX_ARCHIVE_ENTRY_PATH_BYTES = 4 * 1024 * 1024;
+const MAX_MANIFEST_BYTES = 1 * 1024 * 1024;
 
-type BackupManifestAsset = {
+export type BackupManifestAsset = {
   kind: string;
   sourcePath: string;
   archivePath: string;
 };
 
-type BackupManifest = {
+export type BackupManifest = {
   schemaVersion: number;
   createdAt: string;
   archiveRoot: string;
@@ -59,7 +63,7 @@ function stripTrailingSlashes(value: string): string {
   return value.replace(/\/+$/u, "");
 }
 
-function normalizeArchivePath(entryPath: string, label: string): string {
+export function normalizeArchivePath(entryPath: string, label: string): string {
   const trimmed = stripTrailingSlashes(entryPath.trim());
   if (!trimmed) {
     throw new Error(`${label} is empty.`);
@@ -81,7 +85,7 @@ function normalizeArchivePath(entryPath: string, label: string): string {
   return normalized;
 }
 
-function normalizeArchiveRoot(rootName: string): string {
+export function normalizeArchiveRoot(rootName: string): string {
   const normalized = normalizeArchivePath(rootName, "Backup manifest archiveRoot");
   if (normalized.includes("/")) {
     throw new Error(`Backup manifest archiveRoot must be a single path segment: ${rootName}`);
@@ -94,7 +98,7 @@ function isArchivePathWithin(child: string, parent: string): boolean {
   return relative === "" || (!relative.startsWith("../") && relative !== "..");
 }
 
-function parseManifest(raw: string): BackupManifest {
+export function parseBackupManifest(raw: string): BackupManifest {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -170,15 +174,40 @@ function parseManifest(raw: string): BackupManifest {
   };
 }
 
-async function listArchiveEntries(archivePath: string): Promise<string[]> {
-  const entries: string[] = [];
+async function listArchiveEntries(
+  archivePath: string,
+): Promise<Array<{ path: string; type?: string }>> {
+  const entries: Array<{ path: string; type?: string }> = [];
+  let totalEntries = 0;
+  let totalPathBytes = 0;
+  let limitError: Error | undefined;
   await tar.t({
     file: archivePath,
     gzip: true,
     onentry: (entry) => {
-      entries.push(entry.path);
+      if (limitError) {
+        return;
+      }
+      totalEntries += 1;
+      if (totalEntries > MAX_ARCHIVE_ENTRY_COUNT) {
+        limitError = new Error(
+          `Backup archive exceeds maximum entry count of ${MAX_ARCHIVE_ENTRY_COUNT}.`,
+        );
+        return;
+      }
+      totalPathBytes += Buffer.byteLength(entry.path, "utf8");
+      if (totalPathBytes > MAX_ARCHIVE_ENTRY_PATH_BYTES) {
+        limitError = new Error(
+          `Backup archive entry metadata exceeds maximum size of ${MAX_ARCHIVE_ENTRY_PATH_BYTES} bytes.`,
+        );
+        return;
+      }
+      entries.push({ path: entry.path, type: entry.type });
     },
   });
+  if (limitError) {
+    throw limitError;
+  }
   return entries;
 }
 
@@ -198,12 +227,43 @@ async function extractManifest(params: {
 
       manifestContentPromise = new Promise<string>((resolve, reject) => {
         const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let settled = false;
+        const fail = (err: Error) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          reject(err);
+          entry.removeAllListeners("data");
+          entry.resume();
+        };
+
         entry.on("data", (chunk: Buffer | string) => {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          if (settled) {
+            return;
+          }
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buffer.byteLength;
+          if (totalBytes > MAX_MANIFEST_BYTES) {
+            fail(new Error(`Backup manifest exceeds maximum size of ${MAX_MANIFEST_BYTES} bytes.`));
+            return;
+          }
+          chunks.push(buffer);
         });
-        entry.on("error", reject);
+        entry.on("error", (err) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          reject(err);
+        });
         entry.on("end", () => {
-          resolve(Buffer.concat(chunks).toString("utf8"));
+          if (settled) {
+            return;
+          }
+          settled = true;
+          resolve(Buffer.concat(chunks, totalBytes).toString("utf8"));
         });
       });
     },
@@ -218,6 +278,10 @@ async function extractManifest(params: {
 function isRootManifestEntry(entryPath: string): boolean {
   const parts = entryPath.split("/");
   return parts.length === 2 && parts[0] !== "" && parts[1] === "manifest.json";
+}
+
+function requiresExactArchiveEntry(asset: BackupManifestAsset): boolean {
+  return asset.kind === "config";
 }
 
 function verifyManifestAgainstEntries(manifest: BackupManifest, entries: Set<string>): void {
@@ -246,7 +310,7 @@ function verifyManifestAgainstEntries(manifest: BackupManifest, entries: Set<str
     const nested = normalizedEntries.some(
       (entry) => entry !== assetArchivePath && isArchivePathWithin(entry, assetArchivePath),
     );
-    if (!exact && !nested) {
+    if (!exact && (!nested || requiresExactArchiveEntry(asset))) {
       throw new Error(`Archive is missing payload for manifest asset: ${assetArchivePath}`);
     }
   }
@@ -276,6 +340,12 @@ function findDuplicateNormalizedEntryPath(
   return undefined;
 }
 
+export function findUnsupportedTarSpecialEntry(
+  entries: Array<{ path: string; type?: string }>,
+): { path: string; type?: string } | undefined {
+  return entries.find((entry) => isBlockedTarEntryType(entry.type ?? ""));
+}
+
 export async function backupVerifyCommand(
   runtime: RuntimeEnv,
   opts: BackupVerifyOptions,
@@ -285,10 +355,16 @@ export async function backupVerifyCommand(
   if (rawEntries.length === 0) {
     throw new Error("Backup archive is empty.");
   }
+  const unsupportedSpecialEntry = findUnsupportedTarSpecialEntry(rawEntries);
+  if (unsupportedSpecialEntry) {
+    throw new Error(
+      `Archive contains unsupported tar special entry (${unsupportedSpecialEntry.type}): ${unsupportedSpecialEntry.path}`,
+    );
+  }
 
   const entries = rawEntries.map((entry) => ({
-    raw: entry,
-    normalized: normalizeArchivePath(entry, "Archive entry"),
+    raw: entry.path,
+    normalized: normalizeArchivePath(entry.path, "Archive entry"),
   }));
   const normalizedEntrySet = new Set(entries.map((entry) => entry.normalized));
 
@@ -306,7 +382,7 @@ export async function backupVerifyCommand(
   }
 
   const manifestRaw = await extractManifest({ archivePath, manifestEntryPath });
-  const manifest = parseManifest(manifestRaw);
+  const manifest = parseBackupManifest(manifestRaw);
   verifyManifestAgainstEntries(manifest, normalizedEntrySet);
 
   const result: BackupVerifyResult = {
