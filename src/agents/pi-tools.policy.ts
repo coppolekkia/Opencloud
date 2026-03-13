@@ -277,6 +277,11 @@ function resolveDirectToolPolicyFromConfig(params: {
   if (!directEntry && !wildcardEntry) {
     return undefined;
   }
+  // Precedence is:
+  // 1. sender-specific override on the exact DM entry
+  // 2. exact DM entry tools
+  // 3. sender-specific override on the wildcard DM entry
+  // 4. wildcard DM entry tools
   const senderPolicy = resolveToolsBySender({
     toolsBySender: directEntry?.toolsBySender,
     senderId: params.senderId,
