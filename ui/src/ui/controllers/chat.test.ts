@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleChatEvent, loadChatHistory, type ChatEventPayload, type ChatState } from "./chat.ts";
+import {
+  handleChatEvent,
+  loadChatHistory,
+  sendChatMessage,
+  type ChatEventPayload,
+  type ChatState,
+} from "./chat.ts";
 
 function createState(overrides: Partial<ChatState> = {}): ChatState {
   return {
@@ -533,6 +539,48 @@ describe("loadChatHistory", () => {
 
     // text takes precedence — "real reply" is NOT silent, so message is kept.
     expect(state.chatMessages).toHaveLength(1);
+  });
+});
+
+describe("sendChatMessage attachments", () => {
+  it("sends image attachments to chat.send and keeps optimistic image block in chatMessages", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const state = createState({
+      connected: true,
+      client: { request } as unknown as ChatState["client"],
+    });
+    const dataUrl = "data:image/png;base64,aGVsbG8=";
+
+    const runId = await sendChatMessage(state, "", [
+      {
+        id: "att-1",
+        dataUrl,
+        mimeType: "image/png",
+      },
+    ]);
+
+    expect(typeof runId).toBe("string");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(
+      "chat.send",
+      expect.objectContaining({
+        sessionKey: "main",
+        message: "",
+        deliver: false,
+        attachments: [
+          {
+            type: "image",
+            mimeType: "image/png",
+            content: "aGVsbG8=",
+          },
+        ],
+      }),
+    );
+    const optimistic = state.chatMessages[state.chatMessages.length - 1] as Record<string, unknown>;
+    const content = optimistic.content as Array<Record<string, unknown>>;
+    expect(Array.isArray(content)).toBe(true);
+    const imageBlock = content.find((entry) => entry.type === "image");
+    expect(imageBlock).toBeTruthy();
   });
 });
 
