@@ -524,6 +524,53 @@ describe("Agent-specific tool filtering", () => {
     expect(memberNames).not.toContain("exec");
   });
 
+  it("should use session directId for DM policy entry and senderId for sender overrides", () => {
+    const cfg: OpenClawConfig = {
+      channels: {
+        feishu: {
+          dms: {
+            "*": {
+              tools: { allow: ["read"] },
+            },
+            "ou-shared": {
+              tools: { allow: ["read"] },
+              toolsBySender: {
+                "id:ou-owner": { allow: ["read", "exec"] },
+              },
+            },
+            "ou-owner": {
+              tools: { allow: ["read"] },
+            },
+          },
+        },
+      },
+    };
+
+    const ownerTools = createOpenClawCodingTools({
+      config: cfg,
+      sessionKey: "agent:main:feishu:direct:ou-shared",
+      messageProvider: "feishu",
+      senderId: "ou-owner",
+      workspaceDir: "/tmp/test-feishu-direct-shared-owner",
+      agentDir: "/tmp/agent-feishu-direct-shared",
+    });
+    const ownerNames = ownerTools.map((t) => t.name);
+    expect(ownerNames).toContain("read");
+    expect(ownerNames).toContain("exec");
+
+    const memberTools = createOpenClawCodingTools({
+      config: cfg,
+      sessionKey: "agent:main:feishu:direct:ou-shared",
+      messageProvider: "feishu",
+      senderId: "ou-member",
+      workspaceDir: "/tmp/test-feishu-direct-shared-member",
+      agentDir: "/tmp/agent-feishu-direct-shared",
+    });
+    const memberNames = memberTools.map((t) => t.name);
+    expect(memberNames).toContain("read");
+    expect(memberNames).not.toContain("exec");
+  });
+
   it("should not let default sender policy override group tools", () => {
     const cfg: OpenClawConfig = {
       channels: {

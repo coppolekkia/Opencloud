@@ -14,16 +14,17 @@ const FeishuDomainSchema = z.union([
 ]);
 const FeishuConnectionModeSchema = z.enum(["websocket", "webhook"]);
 
-const ToolPolicySchema = z
+const ToolPolicyValueSchema = z
   .object({
     allow: z.array(z.string()).optional(),
     alsoAllow: z.array(z.string()).optional(),
     deny: z.array(z.string()).optional(),
   })
-  .strict()
-  .optional();
+  .strict();
 
-const ToolPolicyBySenderSchema = z.record(z.string(), ToolPolicySchema).optional();
+const ToolPolicySchema = ToolPolicyValueSchema.optional();
+
+const ToolPolicyBySenderSchema = z.record(z.string(), ToolPolicyValueSchema).optional();
 
 const DmConfigSchema = z
   .object({

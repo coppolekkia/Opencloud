@@ -423,7 +423,7 @@ export function resolveGroupToolPolicy(params: {
   if (!channel) {
     return undefined;
   }
-  const directId = params.senderId ?? sessionContext.directId ?? spawnedContext.directId;
+  const directId = sessionContext.directId ?? spawnedContext.directId;
   if (!groupId && directId) {
     return pickSandboxToolPolicy(
       resolveDirectToolPolicyFromConfig({

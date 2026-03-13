@@ -208,6 +208,20 @@ describe("FeishuConfigSchema tool policies", () => {
       alsoAllow: ["gateway"],
     });
   });
+
+  it("rejects undefined toolsBySender values", () => {
+    const result = FeishuConfigSchema.safeParse({
+      groups: {
+        "*": {
+          toolsBySender: {
+            "id:ou_owner": undefined,
+          },
+        },
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
 });
 
 describe("FeishuConfigSchema defaultAccount", () => {
