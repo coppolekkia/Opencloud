@@ -571,6 +571,30 @@ describe("Agent-specific tool filtering", () => {
     expect(memberNames).not.toContain("exec");
   });
 
+  it("should resolve account-scoped Feishu direct session keys without senderId", () => {
+    const cfg: OpenClawConfig = {
+      channels: {
+        feishu: {
+          dms: {
+            "ou-owner": {
+              tools: { allow: ["read", "exec"] },
+            },
+          },
+        },
+      },
+    };
+
+    const ownerTools = createOpenClawCodingTools({
+      config: cfg,
+      sessionKey: "agent:main:feishu:default:direct:ou-owner",
+      workspaceDir: "/tmp/test-feishu-direct-account-scoped",
+      agentDir: "/tmp/agent-feishu-direct-account-scoped",
+    });
+    const ownerNames = ownerTools.map((t) => t.name);
+    expect(ownerNames).toContain("read");
+    expect(ownerNames).toContain("exec");
+  });
+
   it("should not let default sender policy override group tools", () => {
     const cfg: OpenClawConfig = {
       channels: {

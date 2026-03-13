@@ -186,8 +186,15 @@ function resolveToolScopeContextFromSessionKey(sessionKey?: string | null): {
   if (body.length < 3) {
     return {};
   }
-  const [channel, kind, ...rest] = body;
-  if (kind !== "group" && kind !== "channel" && kind !== "direct" && kind !== "dm") {
+  const kinds = new Set(["group", "channel", "direct", "dm"]);
+  let channel = body[0];
+  let kind = body[1];
+  let rest = body.slice(2);
+  if (!kinds.has(kind) && body.length >= 4 && kinds.has(body[2])) {
+    kind = body[2];
+    rest = body.slice(3);
+  }
+  if (!kinds.has(kind)) {
     return {};
   }
   const scopeId = rest.join(":").trim();

@@ -87,6 +87,7 @@ export function resolveFeishuGroupToolPolicy(
     channel: "feishu",
     groupId: params.groupId,
     accountId: params.accountId,
+    groupIdCaseInsensitive: true,
     senderId: params.senderId,
     senderName: params.senderName,
     senderUsername: params.senderUsername,

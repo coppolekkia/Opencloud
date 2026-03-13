@@ -125,6 +125,29 @@ describe("feishu policy", () => {
 
       expect(policy).toEqual({ allow: ["read", "exec"] });
     });
+
+    it("keeps case-insensitive matching for explicit group tool policies", () => {
+      const policy = resolveFeishuGroupToolPolicy({
+        cfg: {
+          channels: {
+            feishu: {
+              groups: {
+                "*": {
+                  tools: { allow: ["read"] },
+                },
+                OC_UPPER: {
+                  tools: { allow: ["read", "exec"] },
+                },
+              },
+            },
+          },
+        } as OpenClawConfig,
+        groupId: "oc_upper",
+        senderId: "ou_member",
+      });
+
+      expect(policy).toEqual({ allow: ["read", "exec"] });
+    });
   });
 
   describe("isFeishuGroupAllowed", () => {
