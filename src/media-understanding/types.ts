@@ -106,10 +106,31 @@ export type ImageDescriptionResult = {
   model?: string;
 };
 
+export type TextToSpeechRequest = {
+  text: string;
+  model?: string;
+  modelId?: string;
+  voice?: string;
+  voiceId?: string;
+  apiKey: string;
+  baseUrl?: string;
+  headers?: Record<string, string>;
+  timeoutMs: number;
+  fetchFn?: typeof fetch;
+  telephony?: boolean;
+};
+
+export type TextToSpeechResult = {
+  audio: Buffer;
+  mime: string;
+  sampleRate?: number;
+};
+
 export type MediaUnderstandingProvider = {
   id: string;
   capabilities?: MediaUnderstandingCapability[];
   transcribeAudio?: (req: AudioTranscriptionRequest) => Promise<AudioTranscriptionResult>;
   describeVideo?: (req: VideoDescriptionRequest) => Promise<VideoDescriptionResult>;
   describeImage?: (req: ImageDescriptionRequest) => Promise<ImageDescriptionResult>;
+  textToSpeech?: (req: TextToSpeechRequest) => Promise<TextToSpeechResult>;
 };
