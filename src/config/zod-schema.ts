@@ -386,6 +386,23 @@ export const OpenClawSchema = z
           })
           .strict()
           .optional(),
+        customTabs: z
+          .array(
+            z
+              .object({
+                id: z.string().min(1),
+                label: z.string().min(1),
+                icon: z.string().optional(),
+                url: z
+                  .string()
+                  .url()
+                  .refine((u) => /^https?:\/\//i.test(u), {
+                    message: "customTab url must use http or https",
+                  }),
+              })
+              .strict(),
+          )
+          .optional(),
       })
       .strict()
       .optional(),

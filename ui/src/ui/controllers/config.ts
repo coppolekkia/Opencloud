@@ -34,6 +34,10 @@ export type ConfigState = {
   configActiveSection: string | null;
   configActiveSubsection: string | null;
   lastError: string | null;
+  /** User-defined custom tabs from `ui.customTabs` config. */
+  customTabs: import("../navigation.ts").CustomTab[];
+  /** The currently active custom tab id, or null when a built-in tab is shown. */
+  customTabActive: string | null;
 };
 
 export async function loadConfig(state: ConfigState) {
@@ -99,6 +103,68 @@ export function applyConfigSnapshot(state: ConfigState, snapshot: ConfigSnapshot
     state.configFormOriginal = cloneConfigObject(snapshot.config ?? {});
     state.configRawOriginal = rawFromSnapshot;
   }
+
+  // Extract user-defined custom tabs from `ui.customTabs`.
+  const updatedTabs = parseCustomTabs(snapshot.config);
+  state.customTabs = updatedTabs;
+  // Clear stale active tab if it no longer exists in config.
+  if (state.customTabActive !== null && !updatedTabs.some((t) => t.id === state.customTabActive)) {
+    state.customTabActive = null;
+  }
+}
+
+/**
+ * Parse and validate `ui.customTabs` from the raw config object.
+ * Unknown or malformed entries are silently dropped.
+ */
+function parseCustomTabs(config: unknown): import("../navigation.ts").CustomTab[] {
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    return [];
+  }
+  const ui = (config as Record<string, unknown>).ui;
+  if (!ui || typeof ui !== "object" || Array.isArray(ui)) {
+    return [];
+  }
+  const raw = (ui as Record<string, unknown>).customTabs;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const result: import("../navigation.ts").CustomTab[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      continue;
+    }
+    const { id, label, icon, url } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || !id.trim()) {
+      continue;
+    }
+    if (typeof label !== "string" || !label.trim()) {
+      continue;
+    }
+    if (typeof url !== "string" || !url.trim()) {
+      continue;
+    }
+    // Only allow http/https URLs to prevent javascript:/data:/etc injection.
+    const trimmedUrl = url.trim();
+    if (!/^https?:\/\//i.test(trimmedUrl)) {
+      continue;
+    }
+    // Skip duplicate IDs — first entry wins.
+    const trimmedId = id.trim();
+    if (result.some((t) => t.id === trimmedId)) {
+      continue;
+    }
+    result.push({
+      id: trimmedId,
+      label: label.trim(),
+      icon:
+        typeof icon === "string"
+          ? (icon as import("../navigation.ts").CustomTab["icon"])
+          : undefined,
+      url: trimmedUrl,
+    });
+  }
+  return result;
 }
 
 function asJsonSchema(value: unknown): JsonSchema | null {
