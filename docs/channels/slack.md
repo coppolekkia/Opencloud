@@ -253,6 +253,24 @@ Manual reply tags are supported:
 
 Note: `replyToMode="off"` disables **all** reply threading in Slack, including explicit `[[reply_to_*]]` tags. This differs from Telegram, where explicit tags are still honored in `"off"` mode. The difference reflects the platform threading models: Slack threads hide messages from the channel, while Telegram replies remain visible in the main chat flow.
 
+### Shared session across threads (`session.threadIsolation`)
+
+By default, each Slack thread forks its own session (`:thread:<threadTs>` suffix). Set `session.threadIsolation` to `false` to make all threads share the parent session instead. This is useful for single-identity agents where you want cross-thread memory without duplicating context.
+
+```json5
+{ session: { threadIsolation: false } }
+```
+
+When disabled:
+
+- Thread replies reuse the parent session key (no `:thread:` suffix).
+- Thread history and starter context are still injected per-thread using a composite `channel:threadTs` history key, so concurrent threads across channels don't collide.
+- `ThreadStarterBody` and `IsFirstThreadTurn` are set on the first encounter of each thread (tracked per-session via `seenThreadIds`, capped at 500 entries). Subsequent turns to the same thread skip these to avoid redundant Slack API calls.
+- Thread history is fetched once per thread for the same reason.
+- Session reset type follows the parent session (group/direct), not the thread reset type.
+
+This setting only affects Slack today. Other channels are unaffected.
+
 ## Media, chunking, and delivery
 
 <AccordionGroup>
